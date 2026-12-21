@@ -53,10 +53,9 @@ async function showBallot() {
   return `This browser last voted for: ${optionText(chosen)}. ${howToChange}`;
 }
 
-// markCurrentVote highlights the option this browser last voted for, or none if
-// option is null. The server is never asked: it does not reveal ballots, so the
-// mark shows what this browser sent, and is missing after a key file is restored
-// until the next vote.
+// markCurrentVote highlights the option the ballot names, or none if option is
+// null. The option is what the server answered to the last lookup, or what this
+// browser last sent, whichever is newer.
 function markCurrentVote(option) {
   for (const label of voteForm.querySelectorAll("label")) {
     label.classList.remove("current-vote");
@@ -147,7 +146,11 @@ restoreForm.addEventListener("submit", (event) => {
   perform(keyStatus, "Reading the file…", async () => {
     await importBallot(issue, voter, await file.files[0].text(), passphrase.value);
     restoreForm.reset();
-    await refreshQuietly();
+    try {
+      await refreshBallot(issue, voter);
+    } catch (problem) {
+      return `Your ballot access key was restored, but your current vote could not be loaded: ${problem.message} Reload the page to try again.`;
+    }
     return "Your ballot access key was restored.";
   });
 });
