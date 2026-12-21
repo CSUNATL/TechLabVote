@@ -23,7 +23,7 @@ func (registry *Registry) Create(actor, text string, options []string) (Issue, e
 		defer registry.mutex.Unlock()
 
 		count := len(registry.issues)
-		if count > 0 && registry.issues[count-1].State != StateArchived {
+		if count > 0 && !registry.issues[count-1].State.isFinished() {
 			return ErrIssueActive
 		}
 
@@ -123,6 +123,22 @@ func (registry *Registry) Archive(actor, id string) error {
 		return fmt.Errorf("the issue is archived, but its voting data could not be deleted: %w", err)
 	}
 	return nil
+}
+
+// Delete erases an archived issue: its wording, voters, managers, and results.
+// Only administrators may. The record of its number remains, and so do the audit
+// entries about it, as the audit log cannot be altered.
+func (registry *Registry) Delete(actor, id string) error {
+	return registry.change(actor, id, func(issue *Issue, identify roles.Identifier) (audit.Event, error) {
+		if !identify(actor).MayAdministerSite() {
+			return audit.Event{}, ErrNotPermitted
+		}
+		if issue.State != StateArchived {
+			return audit.Event{}, ErrWrongState
+		}
+		*issue = Issue{ID: issue.ID, State: StateDeleted}
+		return audit.Event{Action: audit.ActionDeleteIssue}, nil
+	})
 }
 
 // SetResultsPublic decides whether anyone, or only the people concerned, may see

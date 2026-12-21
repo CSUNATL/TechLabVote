@@ -548,3 +548,38 @@ func TestWhileOpenAdmitsOnlyOpenIssues(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAdministratorsDeleteArchivedIssues(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateClosed)
+	if err := site.Delete(root, id); !errors.Is(err, ErrWrongState) {
+		t.Errorf("deleting a closed issue: %v", err)
+	}
+	must(t, site.Archive(alice, id))
+	if err := site.Delete(alice, id); !errors.Is(err, ErrNotPermitted) {
+		t.Errorf("a manager deleted the issue: %v", err)
+	}
+	must(t, site.Delete(root, id))
+	if _, found := site.Find(id); found || len(site.All()) != 0 {
+		t.Error("the deleted issue is still visible")
+	}
+	if err := site.SetResultsPublic(root, id, true); !errors.Is(err, ErrNotPermitted) {
+		t.Errorf("a deleted issue was changed: %v", err)
+	}
+
+	// The next issue gets a new number, also after a restart.
+	created, err := site.Create(root, "Next?", []string{"Yes", "No"})
+	must(t, err)
+	if created.ID == id {
+		t.Errorf("the number %s was reused", id)
+	}
+	site.store.Close()
+	site.open(t)
+	if issues := site.All(); len(issues) != 1 || issues[0].ID != created.ID {
+		t.Errorf("after a restart: %v", issues)
+	}
+	// Nothing but the number and the state is kept.
+	if stored := site.issues[0]; !reflect.DeepEqual(stored, Issue{ID: id, State: StateDeleted}) {
+		t.Errorf("stored after deletion: %+v", stored)
+	}
+}

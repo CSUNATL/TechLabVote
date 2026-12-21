@@ -370,6 +370,20 @@ func TestIssueLifeThroughPages(t *testing.T) {
 	expectLacks(t, archived, "Reopen voting", "Make manager", "Add voters")
 	expectContains(t, manager.get("/u/issues/1/audit"), "issue.archive", "results.make-public")
 	expectContains(t, admin.get(adminPath), "Create draft", "Past issues", "/u/issues/1")
+
+	// Only administrators may delete an archived issue.
+	expectLacks(t, archived, "Delete issue")
+	expectContains(t, admin.get("/u/issues/1"), "Delete issue")
+	if refused := manager.post("/u/issues/1/delete", nil); refused.status != http.StatusForbidden {
+		t.Errorf("a manager deleted the issue: status %d", refused.status)
+	}
+	admin.mustPost("/u/issues/1/delete", nil)
+	expectLacks(t, admin.get(adminPath), "Past issues")
+	expectLacks(t, site.newBrowser(t).get(publicResultsPath), "paint")
+	if gone := admin.get("/u/issues/1"); gone.status != http.StatusForbidden {
+		t.Errorf("deleted issue: status %d", gone.status)
+	}
+	expectContains(t, admin.get("/u/audit"), "issue.delete")
 }
 
 func TestManagerDemotingThemselvesReturnsHome(t *testing.T) {

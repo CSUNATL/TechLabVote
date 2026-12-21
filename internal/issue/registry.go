@@ -78,8 +78,8 @@ func OpenRegistry(dataStore *store.Store, auditLog *audit.Log, directory *roles.
 	}, nil
 }
 
-// loadIssues reads issues 1, 2, 3, … until there are no more. Issues are never
-// deleted, so the first missing number marks the end.
+// loadIssues reads issues 1, 2, 3, … until there are no more. A deleted issue
+// keeps its record, so the first missing number marks the end.
 func loadIssues(dataStore *store.Store) ([]Issue, error) {
 	var issues []Issue
 	for {
@@ -92,7 +92,7 @@ func loadIssues(dataStore *store.Store) ([]Issue, error) {
 		if err != nil {
 			return nil, fmt.Errorf("load issue %s: %w", id, err)
 		}
-		if len(issues) > 0 && issues[len(issues)-1].State != StateArchived {
+		if len(issues) > 0 && !issues[len(issues)-1].State.isFinished() {
 			return nil, fmt.Errorf("issue %s exists although the one before it is not archived", id)
 		}
 		issues = append(issues, stored)
@@ -104,14 +104,16 @@ func storeName(id string) string {
 	return "issues/" + id + "/issue.json"
 }
 
-// All returns every issue in order of creation. The caller must decide what the
+// All returns every issue in order of creation, except deleted ones. The caller must decide what the
 // person asking may see.
 func (registry *Registry) All() []Issue {
 	registry.mutex.RLock()
 	defer registry.mutex.RUnlock()
 	copies := make([]Issue, 0, len(registry.issues))
 	for _, issue := range registry.issues {
-		copies = append(copies, issue.clone())
+		if issue.State != StateDeleted {
+			copies = append(copies, issue.clone())
+		}
 	}
 	return copies
 }
@@ -177,10 +179,12 @@ func (registry *Registry) WhileOpen(id string, action func(issue Issue) error) e
 	return action(registry.issues[position].clone())
 }
 
-// position returns where an issue is in the list. The caller must hold the mutex.
+// position returns where an issue is in the list. A deleted issue is not found,
+// which keeps every method from showing or changing it. The caller must hold the
+// mutex.
 func (registry *Registry) position(id string) (int, bool) {
 	for position, issue := range registry.issues {
-		if issue.ID == id {
+		if issue.ID == id && issue.State != StateDeleted {
 			return position, true
 		}
 	}

@@ -110,6 +110,7 @@ func (site *site) memberRoutes() http.Handler {
 	routes.Handle("POST /u/issues/{id}/close", site.changeIssue(ignoringForm(site.Issues.Close)))
 	routes.Handle("POST /u/issues/{id}/reopen", site.changeIssue(ignoringForm(site.Issues.Reopen)))
 	routes.Handle("POST /u/issues/{id}/archive", site.changeIssue(ignoringForm(site.Issues.Archive)))
+	routes.Handle("POST /u/issues/{id}/delete", site.changeIssue(ignoringForm(site.Issues.Delete)))
 	routes.Handle("POST /u/issues/{id}/make-public", site.changeIssue(site.makeResultsPublic))
 	routes.Handle("POST /u/issues/{id}/make-private", site.changeIssue(site.makeResultsPrivate))
 	routes.Handle("POST /u/issues/{id}/voters/add", site.changeIssue(site.addVoters))

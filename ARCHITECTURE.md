@@ -162,6 +162,7 @@ In the browser, ballots are stored under a hash of the issue number and the vote
 | Open, close, reopen | Yes | Yes | No | No |
 | Set the `public` flag | Yes | Yes | No | No |
 | Archive | Yes | Yes | No | No |
+| Delete an archived issue | Yes | No | No | No |
 | Obtain credential, vote | Only if voter | Only if voter | Yes | No |
 | View results when `closed` or `archived` | Yes | Yes | Yes | Only if `public` |
 | View tally or turnout while `open` | No | No | No | No |
@@ -169,7 +170,7 @@ In the browser, ballots are stored under a hash of the issue number and the vote
 
 Site users and issues each have a lock. Where both are needed, the site user lock is always taken first. This keeps a person from being removed as a site user at the moment they are added as a voter.
 
-State machine: `draft → open ⇄ closed → archived`. `archived` is terminal. At most one issue is outside `archived` at any time (ISS-12); the storage layout stays per-issue so this limit can be lifted later without migration.
+State machine: `draft → open ⇄ closed → archived → deleted`. A deleted issue keeps only its number and state, so numbers are never reused; every registry method treats it as absent (ISS-17). At most one issue is outside `archived` at any time (ISS-12); the storage layout stays per-issue so this limit can be lifted later without migration.
 
 Public results are served without a session. The handler returns only the issue text, the choice text, and the counts, and only for issues that are `public` and `closed` or `archived`.
 

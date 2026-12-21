@@ -32,6 +32,8 @@ type issueContent struct {
 	// Results are the counted votes, and empty while there are none to show.
 	Results []countedOption
 	SiteURL string
+	// MayDelete offers deletion: to administrators, for archived issues.
+	MayDelete bool
 }
 
 // showIssue shows the page for managing one issue, to its managers and to
@@ -45,9 +47,10 @@ func (site *site) showIssue(response http.ResponseWriter, request *http.Request,
 		return
 	}
 	content := issueContent{
-		Issue:   shown,
-		Results: countedOptions(shown),
-		SiteURL: "https://" + site.PublicHostname + "/",
+		Issue:     shown,
+		Results:   countedOptions(shown),
+		SiteURL:   "https://" + site.PublicHostname + "/",
+		MayDelete: visitor.MayAdministerSite() && shown.State == issue.StateArchived,
 	}
 	site.show(response, http.StatusOK, pageIssue, pageData{Title: "Manage issue " + shown.ID, Visitor: &visitor, Content: content})
 }

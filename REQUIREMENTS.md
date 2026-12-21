@@ -62,9 +62,10 @@ All roles are subsets of the site user list.
 | ISS-8 [D] | Voters are added by supplying a list of email addresses; each must already be a site user. |
 | ISS-9 [D] | While an issue is open for the first time, voters can be added but never removed. See ISS-15 for later. |
 | ISS-10 [D] | Voters cannot be removed once voting has started, because their ballot cannot be found or withdrawn. Removal is permitted only in `draft`. |
-| ISS-11 [D] | An administrator can reset: archive the current issue and create a new one. Archived issues and their results are kept and are read-only. |
+| ISS-11 [D] | An administrator can reset: archive the current issue and create a new one. Archived issues and their results are kept and are read-only, until deleted (ISS-17). |
 | ISS-12 [D] | Only one issue may be non-archived at a time. The current issue must be archived before a new one is created. Chosen to keep the voter experience simple; may be relaxed later. |
 | ISS-13 [D] | Archiving is permitted to administrators and to the issue's managers. |
+| ISS-17 [D] | An administrator can delete an archived issue. Its text, choices, counts, `public` flag, voter list, and manager list are erased; only its number is kept, so that numbers are never reused. Audit log entries about it are kept, as the log cannot be altered, and the deletion is recorded. Decided by the owner on 2026-12-21. |
 | ISS-16 [D] | Voters see the options in a random order, different at each view and without numbers, so that no option gains from its place in the list. Ballots refer to an option by its original position. Results and management pages use the original order. |
 | ISS-15 [D] | Voters cannot be added once the issue has been closed for the first time, even after a reopen. Closing shows the results, so the change in counts after a reopen could reveal how a late voter voted. |
 | ISS-14 [D] | A voter picks exactly one of the issue's choices ("options"). An issue has at least two choices. |
@@ -108,7 +109,7 @@ All roles are subsets of the site user list.
 | STOR-3 | Writes are atomic (temporary file, fsync, rename). Files and directories are owner-only. |
 | STOR-10 [D] | An open issue survives a crash or reboot of the server: votes already accepted are kept and voting continues without restarting the issue. Its issuance record, ballots, and signing key are therefore kept on disk. The anonymity cost is in `ARCHITECTURE.md` section 2.1, "Old versions on the disk". |
 | STOR-4 [D] | When an issue is archived, its issuance record, its individual ballots, and its signing private key are deleted. |
-| STOR-5 [D] | An archived issue's text, choices, counts, `public` flag, voter list, and manager list are kept indefinitely. The audit log is kept indefinitely. |
+| STOR-5 [D] | An archived issue's text, choices, counts, `public` flag, voter list, and manager list are kept until an administrator deletes the issue (ISS-17). The audit log is kept indefinitely. |
 | STOR-6 [D] | The binary provides a backup subcommand that writes a consistent copy of the data directory. |
 | STOR-7 [D] | While an issue is `open`, a backup omits that issue's issuance record and ballots, because successive copies could link voters to ballots. Votes cast so far are lost if the disk fails during open voting; the vote is then rerun. |
 | STOR-8 [D] | Backups never include `.env`. Operating policy: nightly to another host, 14-day retention, no filesystem or virtual-machine snapshots while an issue is open, encryption key escrowed off-host and apart from backups with two holders. |

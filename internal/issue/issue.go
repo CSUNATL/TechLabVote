@@ -19,9 +19,18 @@ const (
 	StateOpen State = "open"
 	// StateClosed shows results. The issue can be reopened.
 	StateClosed State = "closed"
-	// StateArchived is final. Nothing about the issue can change.
+	// StateArchived keeps the issue and its results. Only deletion can follow.
 	StateArchived State = "archived"
+	// StateDeleted marks an archived issue an administrator deleted. Only its
+	// number is kept, so that numbers are never reused; everything else is erased.
+	// Deleted issues are invisible to every method of the registry.
+	StateDeleted State = "deleted"
 )
+
+// isFinished reports whether an issue no longer blocks the creation of the next.
+func (state State) isFinished() bool {
+	return state == StateArchived || state == StateDeleted
+}
 
 // minimumOptions is the fewest options that make a choice (ISS-14).
 const minimumOptions = 2

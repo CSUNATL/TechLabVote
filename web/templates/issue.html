@@ -106,4 +106,15 @@
 </form>
 {{end}}
 </section>
+
+{{if .Content.MayDelete}}
+<section>
+<h2>Delete this issue</h2>
+<form method="post" action="{{$address}}/delete">
+{{template "token" $visitor}}
+<label class="inline"><input type="checkbox" required> I understand that this permanently erases the issue's wording, voters, managers, and results. Earlier audit log entries about it are kept.</label>
+<button>Delete issue</button>
+</form>
+</section>
+{{end}}
 {{end}}

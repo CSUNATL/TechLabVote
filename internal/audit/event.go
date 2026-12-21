@@ -30,6 +30,7 @@ const (
 	ActionCloseIssue          Action = "issue.close"
 	ActionReopenIssue         Action = "issue.reopen"
 	ActionArchiveIssue        Action = "issue.archive"
+	ActionDeleteIssue         Action = "issue.delete"
 	ActionMakeResultsPublic   Action = "results.make-public"
 	ActionMakeResultsPrivate  Action = "results.make-private"
 	ActionAddVoters           Action = "voters.add"
@@ -52,6 +53,7 @@ var actionConcernsIssue = map[Action]bool{
 	ActionCloseIssue:          true,
 	ActionReopenIssue:         true,
 	ActionArchiveIssue:        true,
+	ActionDeleteIssue:         true,
 	ActionMakeResultsPublic:   true,
 	ActionMakeResultsPrivate:  true,
 	ActionAddVoters:           true,
