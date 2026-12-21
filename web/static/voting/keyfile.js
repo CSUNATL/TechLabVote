@@ -1,4 +1,4 @@
-// The ballot key file, with which a voter can change their vote from another
+// The ballot access key file, with which a voter can change their vote from another
 // browser. It names neither the voter nor the option chosen. A voter may protect
 // it with a passphrase; the browser's own cryptography does the encryption.
 

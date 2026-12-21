@@ -1,13 +1,13 @@
-// Package blind signs ballot keys without seeing them.
+// Package blind signs ballot access keys without seeing them.
 //
-// A voter's browser blinds its ballot key, the server signs the blinded value, and
+// A voter's browser blinds its ballot access key, the server signs the blinded value, and
 // the browser removes the blinding. The result is an ordinary signature over the
-// ballot key that the server has never seen and cannot connect to the voter.
+// ballot access key that the server has never seen and cannot connect to the voter.
 //
 // All cryptographic arithmetic is done by an established library (ANON-17). The
 // same package is compiled into the server and, as WebAssembly, into the page, so
 // the two sides cannot disagree. The scheme is RSABSSA-SHA384-PSS-Deterministic
-// from RFC 9474. "Deterministic" is safe here because a ballot key is itself
+// from RFC 9474. "Deterministic" is safe here because a ballot access key is itself
 // random and cannot be guessed.
 package blind
 

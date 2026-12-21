@@ -4,7 +4,7 @@
 // A stored ballot has these fields, with byte strings in base64:
 //   signingKey              the issue's public key, which tells issues apart even
 //                           if their numbers are reused
-//   privateKey, publicKey   the ballot key
+//   privateKey, publicKey   the ballot access key
 //   blindedKey, secret      present until the credential has been received
 //   credential              present afterwards
 //   counter                 the counter of the last accepted vote, or 0

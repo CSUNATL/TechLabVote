@@ -43,7 +43,7 @@ func (stale StaleCounterError) Error() string {
 
 // Submission is a ballot as sent by a voter's browser.
 type Submission struct {
-	// BallotKey is the public half of the voter's P-256 ballot key, in PKIX form.
+	// BallotKey is the public half of the voter's P-256 ballot access key, in PKIX form.
 	BallotKey []byte `json:"ballotKey"`
 	// Credential is the issue's signature over BallotKey. It shows that the ballot
 	// belongs to some voter on the issue, without showing to whom.
@@ -53,7 +53,7 @@ type Submission struct {
 	// Counter increases with every change, so that an old ballot cannot be sent
 	// again to undo a newer one.
 	Counter uint64 `json:"counter"`
-	// Signature is the ballot key's signature over signedText.
+	// Signature is the ballot access key's signature over signedText.
 	Signature []byte `json:"signature"`
 }
 
@@ -159,7 +159,7 @@ func (box *Box) load(issueID string) (map[string]storedBallot, error) {
 }
 
 // verify returns ErrInvalid unless the ballot names an existing option, belongs to
-// some voter on the issue, and was signed by that voter's ballot key.
+// some voter on the issue, and was signed by that voter's ballot access key.
 func (submission Submission) verify(issueID string, issueKey *rsa.PublicKey, optionCount int) error {
 	if submission.Option < 1 || submission.Option > optionCount || submission.Counter < 1 {
 		return ErrInvalid
@@ -173,7 +173,7 @@ func (submission Submission) verify(issueID string, issueKey *rsa.PublicKey, opt
 	return nil
 }
 
-// hasValidSignature reports whether the ballot key signed this ballot.
+// hasValidSignature reports whether the ballot access key signed this ballot.
 func (submission Submission) hasValidSignature(issueID string) bool {
 	parsed, err := x509.ParsePKIXPublicKey(submission.BallotKey)
 	if err != nil {
@@ -189,7 +189,7 @@ func (submission Submission) hasValidSignature(issueID string) bool {
 	return ecdsa.Verify(key, digest[:], r, s)
 }
 
-// signedText is what the ballot key signs. web/static/voting/ballotkey.js must
+// signedText is what the ballot access key signs. web/static/voting/ballotkey.js must
 // produce the same text. It names its purpose and the issue, so that a signature
 // cannot be used for anything else.
 func signedText(issueID string, option int, counter uint64) string {

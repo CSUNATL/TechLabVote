@@ -1,5 +1,5 @@
 // Package credential gives each voter of an issue one anonymous credential: the
-// server's blind signature over a ballot key that only the voter's browser knows.
+// server's blind signature over a ballot access key that only the voter's browser knows.
 //
 // This is the side of voting that knows who people are. It must never handle a
 // ballot, and must share nothing with the code that does. What it stores tells who
@@ -22,17 +22,17 @@ import (
 
 var (
 	// ErrAlreadyIssued means that the voter's one credential was issued for another
-	// ballot key, held in another browser or lost. A second would allow two votes.
-	ErrAlreadyIssued = errors.New("you have already voted on this issue from another browser; restore your ballot key file here to change your vote")
+	// ballot access key, held in another browser or lost. A second would allow two votes.
+	ErrAlreadyIssued = errors.New("you have already voted on this issue from another browser; restore your ballot access key file here to change your vote")
 	// ErrMalformedRequest means that the blinded value cannot be signed.
-	ErrMalformedRequest = errors.New("the blinded ballot key is malformed")
+	ErrMalformedRequest = errors.New("the blinded ballot access key is malformed")
 	// ErrNoKey means that the issue has no signing key: it was never opened, or it
 	// is archived.
 	ErrNoKey = errors.New("the issue has no signing key")
 )
 
 // issuance records one voter's credential, so that the same request can be answered
-// again but a different one refused. Neither value reveals the ballot key.
+// again but a different one refused. Neither value reveals the ballot access key.
 type issuance struct {
 	BlindedKey     []byte `json:"blindedKey"`
 	BlindSignature []byte `json:"blindSignature"`
@@ -101,7 +101,7 @@ func (issuer *Issuer) PublicKey(issueID string) (*rsa.PublicKey, error) {
 	return &data.key.PublicKey, nil
 }
 
-// Issue signs a voter's blinded ballot key. The caller must have established that
+// Issue signs a voter's blinded ballot access key. The caller must have established that
 // the person is a voter on the issue and that it is open, and must keep both true
 // until Issue returns.
 //
@@ -138,7 +138,7 @@ func (issuer *Issuer) Issue(issueID, voter string, blindedKey []byte) (blindSign
 
 // HasIssued reports whether a voter has obtained their credential. Only the
 // voter is told: it lets the voting page say that a vote was recorded, when the
-// browser lacks the ballot key that alone can change it.
+// browser lacks the ballot access key that alone can change it.
 func (issuer *Issuer) HasIssued(issueID, voter string) (bool, error) {
 	issuer.mutex.Lock()
 	defer issuer.mutex.Unlock()

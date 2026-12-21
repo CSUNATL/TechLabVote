@@ -49,7 +49,7 @@ func newIssuer(t *testing.T) (issuer *Issuer, directory string) {
 	return issuer, directory
 }
 
-// blindKey blinds a ballot key for issue "1", as a browser would.
+// blindKey blinds a ballot access key for issue "1", as a browser would.
 func blindKey(t *testing.T, issuer *Issuer, ballotKey string) blind.Blinding {
 	t.Helper()
 	publicKey, err := issuer.PublicKey("1")

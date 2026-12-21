@@ -70,7 +70,7 @@ The algorithm is the same in both options: RSA blind signatures as standardised 
 
 **Decided: WebAssembly with an established library.** To confirm at build time: that the library builds for the browser target and matches the RFC 9474 test vectors.
 
-The ballot key (ECDSA P-256) and the key-file passphrase encryption use the browser's native WebCrypto in either case.
+The ballot access key (ECDSA P-256) and the key-file passphrase encryption use the browser's native WebCrypto in either case.
 
 ## 5. Formerly open questions: answers
 
@@ -113,7 +113,7 @@ Proposed: the application sends no email. Sending mail would add an SMTP depende
 
 From `ARCHITECTURE.md` sections 2 and 3. These are properties of the chosen approach, not defects to be fixed later.
 
-- A voter who loses both their browser storage and their ballot key file after voting cannot change their vote. No recovery is possible without allowing double voting. A voter who has not yet voted is unaffected.
+- A voter who loses both their browser storage and their ballot access key file after voting cannot change their vote. No recovery is possible without allowing double voting. A voter who has not yet voted is unaffected.
 - **Because credentials are issued at first vote, the server's issuance record is effectively a list of who voted** (not how). The application shows it to nobody, but a person holding the disk and the `.env` key can read it. This weakens "administrators cannot see who has voted" from a cryptographic guarantee to an application-level one for anyone with that access. Issuing at first view instead would hide participation but reintroduce the lockout.
 - Anonymity against a malicious operator depends on the code the server delivers to the browser and on the operator not correlating network traffic. Blind signatures defeat inspection of stored data; they do not defeat an operator who rewrites the client code or records connections.
 - A malicious operator can add ballots. The design protects anonymity from the operator, not the tally. With no receipts and the ballot list unpublished, a voter cannot confirm their ballot was recorded and the counts cannot be independently recounted.

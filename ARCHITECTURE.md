@@ -29,7 +29,7 @@ The session cookie is scoped with `Path=/u`, so the browser does not send it to 
 | Honest-but-curious operator | Runs the audited binary, reads its files and logs | Same as disk holder. |
 | Malicious operator | Modifies the binary, the served JavaScript, or captures network traffic | **Not fully defended.** See 2.2. |
 | Network observer | Sees TLS traffic metadata | Sees that a client talked to the server; cannot see content. |
-| Coercer | Demands proof of how someone voted | No receipt exists and the server offers no ballot lookup, so the voter has nothing that proves their vote. A coercer who obtains the ballot key file can overwrite the vote while the issue is open. |
+| Coercer | Demands proof of how someone voted | No receipt exists and the server offers no ballot lookup, so the voter has nothing that proves their vote. A coercer who obtains the ballot access key file can overwrite the vote while the issue is open. |
 
 ### 2.1 Residual leakage with an honest server
 
@@ -45,7 +45,7 @@ The session cookie is scoped with `Path=/u`, so the browser does not send it to 
 These are stated so nobody over-trusts the system.
 
 1. **Served JavaScript.** The server delivers the code that generates and holds the voter's secret. A malicious operator can serve code that leaks it. Mitigations: assets embedded in the binary, strict Content-Security-Policy, no third-party origins, published asset hashes. This is inherent to any web-delivered cryptography. The version shown on every page (DEP-5) is the program's own statement: it helps people review the code an honest operator runs, but a malicious operator can display any version.
-2. **Timing and address correlation.** Credential issuance (authenticated) and ballot submission (anonymous) come from the same browser, usually the same address and often the same TLS connection, and every ballot follows a page view by the logged-in voter, seconds apart. An operator who captures traffic can correlate them. A random delay before sending was tried and removed at the owner's decision (2026-12-21): voters found it annoying and unexpected, and it helps only when other ballots arrive in the same window. The audited binary keeps no access log and never records addresses, but that is policy, not cryptography. A voter needing protection against this must submit from a different network path (for example Tor Browser, after restoring their ballot key file there).
+2. **Timing and address correlation.** Credential issuance (authenticated) and ballot submission (anonymous) come from the same browser, usually the same address and often the same TLS connection, and every ballot follows a page view by the logged-in voter, seconds apart. An operator who captures traffic can correlate them. A random delay before sending was tried and removed at the owner's decision (2026-12-21): voters found it annoying and unexpected, and it helps only when other ballots arrive in the same window. The audited binary keeps no access log and never records addresses, but that is policy, not cryptography. A voter needing protection against this must submit from a different network path (for example Tor Browser, after restoring their ballot access key file there).
 3. **Ballot stuffing.** The server holds the per-issue signing key, so a malicious operator can mint credentials and add ballots. The design guarantees anonymity against the operator, not tally integrity against the operator. A sanity check (ballots ≤ credentials issued ≤ voters) is enforced, but the operator controls all three numbers.
 
 ---
@@ -57,7 +57,7 @@ These are stated so nobody over-trusts the system.
 | Purpose | Choice | Notes |
 |---|---|---|
 | Blind signature | RSA blind signatures per RFC 9474, variant `RSABSSA-SHA384-PSS-Deterministic`, 4096-bit key | Output verifies as an ordinary RSA-PSS signature. RSA blinding is perfectly hiding: the blinded value carries no information about the signed message. |
-| Ballot key | ECDSA P-256 with SHA-256 | Generated in the browser with WebCrypto, extractable so it can be backed up. |
+| Ballot access key | ECDSA P-256 with SHA-256 | Generated in the browser with WebCrypto, extractable so it can be backed up. |
 | Ballot identifier | SHA-256 of the ballot public key (SPKI encoding) | Used only as the storage key for the ballot. Not shown to the voter. |
 | File encryption | AES-256-GCM | Section 6. |
 
@@ -68,23 +68,23 @@ Server side: Go standard library plus a blind-RSA implementation (candidate: `gi
 | Item | Created by | Lives in | Seen by server |
 |---|---|---|---|
 | Issue signing key pair | Server, just before the issue is first opened | Encrypted file; private half destroyed at archive | Yes |
-| Ballot key pair | Browser, per voter per issue | Browser local storage and the voter's backup file | Public half only, and only on the anonymous surface |
+| Ballot access key pair | Browser, per voter per issue | Browser local storage and the voter's backup file | Public half only, and only on the anonymous surface |
 | Blinding factor | Browser | Browser local storage until the credential is unblinded | Never |
 | Credential | Browser, by unblinding the server's blind signature | Browser local storage and backup file | Only on the anonymous surface |
 
-A credential is the issue key's signature over the ballot public key. It proves "some eligible voter of this issue owns this ballot key" without saying which one. One signing key per issue means a credential is worthless for any other issue.
+A credential is the issue key's signature over the ballot public key. It proves "some eligible voter of this issue owns this ballot access key" without saying which one. One signing key per issue means a credential is worthless for any other issue.
 
 ### 3.3 Phase 1: credential issuance (authenticated)
 
 Issuance is not a separate step for the voter. It runs automatically when the voter presses "submit" on their first vote for the issue (ANON-13), followed immediately by phase 2. A browser that already holds a credential for the issue skips this phase.
 
-1. The browser generates the ballot key pair and a blinding factor and **saves them to local storage before sending anything**.
+1. The browser generates the ballot access key pair and a blinding factor and **saves them to local storage before sending anything**.
 2. The browser fetches the issue's public signing key from `/anon/issues/{id}/key` without credentials, so that the server cannot give a particular voter a different key and recognise their ballot by it. It blinds the ballot public key and posts the blinded value to `/u/issues/{id}/credential`.
 3. The server checks: session valid, user is on the issue's voter list, issue is `open`.
 4. If this voter has no issuance record, the server blind-signs the value and stores `{voter email → blinded value, blind signature}`.
 5. If this voter already has a record, the server signs nothing new. For the same blinded value it returns the stored blind signature; for a different one it refuses, since the voter has voted from another browser. The request is idempotent, so a crash or lost response does not lock the voter out.
 6. The browser unblinds the response, verifies the credential against the issue public key, stores it, and discards the blinding factor.
-7. The browser proceeds to phase 2 with the vote the voter chose. After the ballot is accepted, the interface prompts the voter to download their ballot key file.
+7. The browser proceeds to phase 2 with the vote the voter chose. After the ballot is accepted, the interface prompts the voter to download their ballot access key file.
 
 Storing the blinded value and blind signature against the voter's email is safe because blinding is perfectly hiding.
 
@@ -97,14 +97,14 @@ ballot public key
 credential            (issue key's signature over the ballot public key)
 option identifier
 counter               (integer; must exceed the stored counter for this ballot)
-ballot signature      (ballot key's signature over issue id, option identifier, counter)
+ballot signature      (ballot access key's signature over issue id, option identifier, counter)
 ```
 
-The server verifies the credential, verifies the ballot signature, checks the issue is `open`, checks the option exists, checks the counter increased, then stores or replaces the ballot keyed by ballot identifier.
+The server verifies the credential, verifies the ballot signature, checks the issue is `open`, checks the option exists, checks the counter increased, then stores or replaces the ballot access keyed by ballot identifier.
 
 - Changing a vote is the same request with a higher counter. Only the holder of the ballot private key can do it.
 - The counter stops an old signed request from being replayed to revert a vote. It is a per-ballot integer, not a global sequence, so it reveals nothing about ordering between voters.
-- The response is a bare accepted or rejected, with one exception: if the counter is too low, the answer includes the stored counter. Only the holder of the ballot key can get that answer. It lets a voter continue after restoring a key file that is older than their last change. The browser records the chosen option in local storage, next to the ballot key, so it can show the voter their current choice on a later visit. That display is the browser's own memory, not a confirmation from the server.
+- The response is a bare accepted or rejected, with one exception: if the counter is too low, the answer includes the stored counter. Only the holder of the ballot access key can get that answer. It lets a voter continue after restoring a key file that is older than their last change. The browser records the chosen option in local storage, next to the ballot access key, so it can show the voter their current choice on a later visit. That display is the browser's own memory, not a confirmation from the server.
 
 ### 3.5 Receipts (deferred, not built)
 
@@ -114,9 +114,9 @@ If receipts are added later, the design that fits is: the ballot identifier is t
 
 Consequence of having neither receipts nor a published ballot list (ANON-16): a voter cannot confirm that the server recorded their ballot, and nobody outside the server can recount the totals. The published counts are taken on trust in the operator.
 
-### 3.6 Ballot key file (backup and restore)
+### 3.6 Ballot access key file (backup and restore)
 
-A JSON file downloaded by the voter containing: issue identifier, ballot key pair, credential. Restoring it into another browser gives that browser full control of the ballot. It contains nothing that identifies the voter, nor the option chosen.
+A JSON file downloaded by the voter containing: issue identifier, ballot access key pair, credential. Restoring it into another browser gives that browser full control of the ballot. It contains nothing that identifies the voter, nor the option chosen.
 
 In the browser, ballots are stored under a hash of the issue number and the voter's address, so that people sharing a computer do not use each other's ballots. Someone with access to that computer could test whether a given person's ballot is there and read it, so the page offers to remove it.
 
@@ -171,7 +171,7 @@ Public results are served without a session. The handler returns only the issue 
 
 Pages, chosen for the fewest clicks for voters (owner's decision, 2026-12-21):
 
-- `/u/`, where every login ends: the voting page if the current issue is open and the visitor is on its voter list, administrators included. It shows only the question and the voting form, never administration. If the voter has obtained their credential but this browser lacks the ballot key, the options are hidden and the page says "A vote has already been recorded for you. Restore your ballot key file to see or change your vote." The server knows only that the credential was issued, never whether a ballot followed; the page asks it about the logged-in voter alone. Otherwise administrators are sent to `/u/admin`, and everyone else sees that nothing is open for them, with a link to results.
+- `/u/`, where every login ends: the voting page if the current issue is open and the visitor is on its voter list, administrators included. It shows only the question and the voting form, never administration. If the voter has obtained their credential but this browser lacks the ballot access key, the options are hidden and the page says "A vote has already been recorded for you. Restore your ballot access key file to see or change your vote." The server knows only that the credential was issued, never whether a ballot followed; the page asks it about the logged-in voter alone. Otherwise administrators are sent to `/u/admin`, and everyone else sees that nothing is open for them, with a link to results.
 - The menu shows the version, Results, Logout, and the visitor's address (so that people sharing a computer see whose ballot the browser uses); Admin for administrators; Manage for managers of the current issue.
 - `/u/admin`: the current issue with a link to manage it, or the form for a new one; links to site users and the audit log; past issues.
 - `/u/issues/{id}`: managing one issue, for its managers and administrators only.

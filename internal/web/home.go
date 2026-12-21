@@ -33,7 +33,7 @@ type voteContent struct {
 	// Options are in a new random order each time (ISS-16).
 	Options []votingOption
 	// HasCredential tells whether the voter has obtained their credential, which
-	// happens with their first vote. Without the ballot key it belongs to, the page
+	// happens with their first vote. Without the ballot access key it belongs to, the page
 	// then offers only to restore the key file.
 	HasCredential bool
 }
@@ -65,7 +65,7 @@ func (site *site) showHome(response http.ResponseWriter, request *http.Request, 
 func (site *site) showVote(response http.ResponseWriter, visitor visitor, open issue.Issue) {
 	hasCredential, err := site.Credentials.HasIssued(open.ID, visitor.Email)
 	if err != nil {
-		// Guessing could lead the page to make a second ballot key, which the
+		// Guessing could lead the page to make a second ballot access key, which the
 		// server would refuse.
 		site.logger.Error("issuance record could not be read", "reason", err)
 		site.showMessage(response, http.StatusInternalServerError, &visitor, "Vote",

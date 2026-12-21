@@ -16,13 +16,13 @@ const keyStatus = document.getElementById("key-status");
 const keySection = document.getElementById("key-section");
 const buttons = panel.querySelectorAll("button");
 
-// howToChange tells voters where a vote can be changed, since only the ballot key
+// howToChange tells voters where a vote can be changed, since only the ballot access key
 // can change it.
 const howToChange = "You can change it until voting closes from this browser or if you restore the ballot access key file.";
 
 // showBallot brings the page in line with the ballot stored in this browser.
 //
-// A voter who has voted but whose ballot key is not here sees no options: a vote
+// A voter who has voted but whose ballot access key is not here sees no options: a vote
 // from this browser would need a second credential, which the server refuses. A
 // browser holding an unfinished first vote still shows them, since repeating it
 // completes it.

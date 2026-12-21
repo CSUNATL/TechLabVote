@@ -24,7 +24,7 @@ export async function findBallot(issue, voter) {
 // castVote casts the voter's first vote or changes it. It can be repeated after any
 // failure: every step that must not be lost is stored before the next begins.
 export function castVote(issue, voter, token, option) {
-  // Only one tab at a time, or two tabs could each make a ballot key for the one
+  // Only one tab at a time, or two tabs could each make a ballot access key for the one
   // credential the voter can have.
   return navigator.locks.request("techlab-vote", async () => {
     let ballot = await findBallot(issue, voter);
@@ -40,7 +40,7 @@ export function castVote(issue, voter, token, option) {
   });
 }
 
-// createBallot makes a ballot key and blinds it for the server to sign.
+// createBallot makes a ballot access key and blinds it for the server to sign.
 async function createBallot(issue) {
   const signingKey = await fetchSigningKey(issue);
   const { privateKey, publicKey } = await generateBallotKey();
@@ -53,14 +53,14 @@ async function createBallot(issue) {
 }
 
 // obtainCredential returns the ballot with its credential, after storing it. The
-// blinding secret is dropped, as it could connect the ballot key to the request.
+// blinding secret is dropped, as it could connect the ballot access key to the request.
 async function obtainCredential(issue, voter, token, ballot) {
   let blindSignature;
   try {
     blindSignature = await requestCredential(issue, token, ballot.blindedKey);
   } catch (problem) {
     if (problem instanceof Refusal && problem.code === "already-issued") {
-      // The voter's credential belongs to another ballot key, so this is useless.
+      // The voter's credential belongs to another ballot access key, so this is useless.
       await removeBallot(issue, voter);
     }
     throw problem;
@@ -95,7 +95,7 @@ async function deliverVote(issue, ballot, option) {
   }
 }
 
-// exportBallot returns the text of a ballot key file for the voter to keep.
+// exportBallot returns the text of a ballot access key file for the voter to keep.
 export async function exportBallot(issue, voter, passphrase) {
   const ballot = await findBallot(issue, voter);
   if (ballot === null || ballot.credential === undefined) {

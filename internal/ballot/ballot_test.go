@@ -36,7 +36,7 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// owner is a voter's browser holding a ballot key and credential.
+// owner is a voter's browser holding a ballot access key and credential.
 type owner struct {
 	key        *ecdsa.PrivateKey
 	publicKey  []byte

@@ -1,4 +1,4 @@
-// The voter's ballot key: an ECDSA P-256 key made and used by the browser's own
+// The voter's ballot access key: an ECDSA P-256 key made and used by the browser's own
 // cryptography. Whoever holds the private half controls the ballot.
 
 import { fromBase64, toBase64 } from "./bytes.js";
