@@ -1,0 +1,244 @@
+# VotingApp Architecture
+
+Design for the requirements in `REQUIREMENTS.md`. Build progress is in `HANDOFF.md` section 1. Items marked **[P-n]** are proposals awaiting acceptance (`HANDOFF.md` section 3).
+
+---
+
+## 1. Overview
+
+One Go binary. It terminates TLS, serves embedded static assets, performs OIDC login against Keycloak, and reads and writes encrypted JSON files. No reverse proxy, no database server, no third-party scripts.
+
+The server is split into two surfaces that must never share state about a request:
+
+| Surface | Path prefix | Carries identity | Purpose |
+|---|---|---|---|
+| Authenticated | `/u/` and `/auth/` | Yes (session cookie) | Login, administration, credential issuance, results |
+| Anonymous | `/anon/` | No | Ballot submission, ballot change |
+| Public | `/public/` and `/` | No | Results of closed or archived issues tagged `public`, visible without login |
+
+The session cookie is scoped with `Path=/u`, so the browser does not send it to `/anon/`. The anonymous handlers also reject any request that carries a cookie or an `Authorization` header, so a client bug fails loudly instead of silently linking a voter.
+
+---
+
+## 2. Threat model
+
+| Adversary | Capability | Outcome |
+|---|---|---|
+| Other voter, manager, administrator | Uses the application | Cannot learn who voted or how. |
+| Disk holder | Has every data file and the `.env` keys | Cannot link ballots to voters from the current files. May be able to if old versions of the files can be recovered from the disk. Learns who was issued a credential (section 2.1). |
+| Honest-but-curious operator | Runs the audited binary, reads its files and logs | Same as disk holder. |
+| Malicious operator | Modifies the binary, the served JavaScript, or captures network traffic | **Not fully defended.** See 2.2. |
+| Network observer | Sees TLS traffic metadata | Sees that a client talked to the server; cannot see content. |
+| Coercer | Demands proof of how someone voted | No receipt exists and the server offers no ballot lookup, so the voter has nothing that proves their vote. A coercer who obtains the ballot key file can overwrite the vote while the issue is open. |
+
+### 2.1 Residual leakage with an honest server
+
+- **Credential issuance is recorded per voter, and issuance happens at first vote (ANON-13).** The server must remember issuance to refuse a second credential. Because a credential is issued only when a voter submits their first vote, the issuance record is in practice a list of **who voted** (never how). The application never displays it to anyone, administrators included, but a disk holder with the `.env` key can read it. This is the cost of ANON-13; the alternative (issue on first view) hides participation but locks out a voter who loses browser data before voting.
+- **Arithmetic leakage.** Unanimous results and tiny turnouts reveal votes. Accepted (ANON-11).
+- **Reopen differencing.** If results are viewed at close, the issue is reopened, and one vote changes, the difference is visible. The reopen is in the audit log.
+- **Copies taken over time.** Two copies of the data taken at different moments while an issue is open (backups, filesystem snapshots, virtual-machine snapshots) can be compared by anyone who also holds the `.env` key. If they differ by one new issuance entry and one new ballot, that voter is linked to that ballot. Blind signatures protect a single copy of the data, not a sequence of copies. Mitigations (STOR-7, STOR-8): the backup subcommand omits an open issue's issuance record and ballots, and the operator takes no host snapshots while an issue is open. The second is an operating rule the software cannot enforce.
+- **Old versions on the disk.** Every change writes a new version of the issuance or ballot file, and the old version is not erased. The server is a container on ZFS, which never overwrites in place, so old versions can remain until their space is reused, even without snapshots. Someone who recovers them and holds the `.env` key can compare them exactly as in the previous point. `.env` is on the same storage, so the encryption is no obstacle to someone holding the whole disk. Keeping this data only in memory would close the gap but lose the votes at every restart; the owner chose on 2026-12-21 that votes must survive (STOR-10). Mitigations are operational: encrypt the container host's disks with a key not stored on them, limit who can administer that host, take no snapshots while an issue is open, and destroy or wipe retired disks.
+- **File modification time** of the ballot file shows when the most recent ballot arrived, not whose it was.
+
+### 2.2 Limits that blind signatures do not remove
+
+These are stated so nobody over-trusts the system.
+
+1. **Served JavaScript.** The server delivers the code that generates and holds the voter's secret. A malicious operator can serve code that leaks it. Mitigations: assets embedded in the binary, strict Content-Security-Policy, no third-party origins, published asset hashes. This is inherent to any web-delivered cryptography.
+2. **Timing and address correlation.** Credential issuance (authenticated) and ballot submission (anonymous) come from the same browser, usually the same address and often the same TLS connection, and for a first vote they happen seconds apart (ANON-13). An operator who captures traffic can correlate them. The audited binary keeps no access log and never records addresses, but that is policy, not cryptography. A voter needing protection against this must submit from a different network path (for example Tor Browser, after restoring their ballot key file there).
+3. **Ballot stuffing.** The server holds the per-issue signing key, so a malicious operator can mint credentials and add ballots. The design guarantees anonymity against the operator, not tally integrity against the operator. A sanity check (ballots ≤ credentials issued ≤ voters) is enforced, but the operator controls all three numbers.
+
+---
+
+## 3. Voting protocol
+
+### 3.1 Primitives
+
+| Purpose | Choice | Notes |
+|---|---|---|
+| Blind signature | RSA blind signatures per RFC 9474, variant `RSABSSA-SHA384-PSS-Deterministic`, 4096-bit key | Output verifies as an ordinary RSA-PSS signature. RSA blinding is perfectly hiding: the blinded value carries no information about the signed message. |
+| Ballot key | ECDSA P-256 with SHA-256 | Generated in the browser with WebCrypto, extractable so it can be backed up. |
+| Ballot identifier | SHA-256 of the ballot public key (SPKI encoding) | Used only as the storage key for the ballot. Not shown to the voter. |
+| File encryption | AES-256-GCM | Section 6. |
+
+Server side: Go standard library plus a blind-RSA implementation (candidate: `github.com/cloudflare/circl/blindsign/blindrsa`; confirm its API and RFC 9474 conformance at build time). Client side: blinding and unblinding need big-integer arithmetic that WebCrypto does not expose. Per ANON-17 the browser runs the same established Go library as the server, compiled to WebAssembly, behind a thin wrapper exposing `blind`, `unblind`, and `verify`. No blind-signature arithmetic is written for this project. Both builds must pass the RFC 9474 test vectors. To confirm at build time: the library compiles for `GOOS=js GOARCH=wasm`. The module is built reproducibly and its hash published so the served file can be checked against source.
+
+### 3.2 Keys and secrets
+
+| Item | Created by | Lives in | Seen by server |
+|---|---|---|---|
+| Issue signing key pair | Server, when the issue is created | Encrypted file; private half destroyed at archive | Yes |
+| Ballot key pair | Browser, per voter per issue | Browser local storage and the voter's backup file | Public half only, and only on the anonymous surface |
+| Blinding factor | Browser | Browser local storage until the credential is unblinded | Never |
+| Credential | Browser, by unblinding the server's blind signature | Browser local storage and backup file | Only on the anonymous surface |
+
+A credential is the issue key's signature over the ballot public key. It proves "some eligible voter of this issue owns this ballot key" without saying which one. One signing key per issue means a credential is worthless for any other issue.
+
+### 3.3 Phase 1: credential issuance (authenticated)
+
+Issuance is not a separate step for the voter. It runs automatically when the voter presses "submit" on their first vote for the issue (ANON-13), followed immediately by phase 2. A browser that already holds a credential for the issue skips this phase.
+
+1. The browser generates the ballot key pair and a blinding factor and **saves them to local storage before sending anything**.
+2. The browser blinds the ballot public key and posts the blinded value to `/u/issues/{id}/credential`.
+3. The server checks: session valid, user is on the issue's voter list, issue is `open`.
+4. If this voter has no issuance record, the server blind-signs the value and stores `{voter email → blinded value, blind signature}`.
+5. If this voter already has a record, the server returns the stored blind signature and signs nothing new. The request is idempotent, so a crash or lost response does not lock the voter out.
+6. The browser unblinds the response, verifies the credential against the issue public key, stores it, and discards the blinding factor.
+7. The browser proceeds to phase 2 with the vote the voter chose. After the ballot is accepted, the interface prompts the voter to download their ballot key file.
+
+Storing the blinded value and blind signature against the voter's email is safe because blinding is perfectly hiding.
+
+### 3.4 Phase 2: casting and changing a vote (anonymous)
+
+The browser posts to `/anon/issues/{id}/ballot` using `fetch` with `credentials: "omit"`:
+
+```
+ballot public key
+credential            (issue key's signature over the ballot public key)
+option identifier
+counter               (integer; must exceed the stored counter for this ballot)
+ballot signature      (ballot key's signature over issue id, option identifier, counter)
+```
+
+The server verifies the credential, verifies the ballot signature, checks the issue is `open`, checks the option exists, checks the counter increased, then stores or replaces the ballot keyed by ballot identifier.
+
+- Changing a vote is the same request with a higher counter. Only the holder of the ballot private key can do it.
+- The counter stops an old signed request from being replayed to revert a vote. It is a per-ballot integer, not a global sequence, so it reveals nothing about ordering between voters.
+- The response is a bare accepted or rejected. The browser records the chosen option in local storage, next to the ballot key, so it can show the voter their current choice on a later visit. That display is the browser's own memory, not a confirmation from the server.
+
+### 3.5 Receipts (deferred, not built)
+
+The first version has no receipt and no endpoint that returns a recorded ballot (ANON-9). The anonymous surface is write-only.
+
+If receipts are added later, the design that fits is: the ballot identifier is the receipt, and `GET /anon/issues/{id}/ballot/{ballot identifier}` returns the recorded option while the issue is open or closed. It needs no change to stored data. It would let a voter prove their vote to a third party, which the current design does not.
+
+Consequence of having neither receipts nor a published ballot list (ANON-16): a voter cannot confirm that the server recorded their ballot, and nobody outside the server can recount the totals. The published counts are taken on trust in the operator.
+
+### 3.6 Ballot key file (backup and restore)
+
+A JSON file downloaded by the voter containing: issue identifier, ballot key pair, credential. Restoring it into another browser gives that browser full control of the ballot. It contains nothing that identifies the voter.
+
+- The file must be treated like a password: whoever holds it can change that vote.
+- The voter may set a passphrase on the file (ANON-15). The key is derived with PBKDF2-HMAC-SHA-256 (at least 600,000 iterations, random salt) and the contents encrypted with AES-256-GCM, both through the browser's native WebCrypto. The passphrase never leaves the browser and cannot be recovered if forgotten.
+- **If a voter loses both local storage and the file after voting, their vote stands but they cannot change it.** A replacement credential cannot be issued: issuing a second would allow two ballots.
+- A voter who has not yet voted has no credential, so nothing can be lost; they vote normally from any browser (ANON-13).
+- Remaining edge: the browser fails after the credential is issued but before the ballot is accepted. If local storage survives, pressing submit again resumes (issuance is idempotent). If local storage is also wiped in that interval, the voter is locked out of that issue. The interval is a few seconds.
+
+---
+
+## 4. Authentication and sessions
+
+- OIDC issuer `https://sso.techlab.csun.edu/realms/lab` (discovery confirmed reachable on 2026-12-21).
+- Authorization-code flow with PKCE, `state`, and `nonce`. Confidential client. Scopes `openid email`.
+- Libraries: `github.com/coreos/go-oidc/v3` and `golang.org/x/oauth2`.
+- Redirect URI to register in Keycloak: `https://vote.techlab.csun.edu/auth/callback`.
+- The `email` claim is lower-cased and used as the user key. `email_verified` is ignored (AUTH-3).
+- Sessions are held in server memory, keyed by a random 256-bit identifier. A restart logs everyone out; nothing about sessions reaches disk.
+- Cookie: `__Secure-session`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/u`. `Lax` is required so the cookie survives the redirect back from Keycloak.
+- Every state-changing authenticated request carries a per-session anti-forgery token.
+- The root admin is recognised by comparing the session email with `ROOT_ADMIN_EMAIL` on every authorisation check, so no data-file edit can demote them.
+
+---
+
+## 5. Authorisation
+
+| Action | Admin | Issue manager | Issue voter | Anyone else, logged in or not |
+|---|---|---|---|---|
+| Maintain site users, promote and demote admins | Yes | No | No | No |
+| Create issue (only when no other issue is non-archived) | Yes | No | No | No |
+| Edit issue text and options (`draft` only) | Yes | Yes | No | No |
+| Add voters (`draft`, `open`, `closed`) | Yes | Yes | No | No |
+| Remove voters (`draft` only) | Yes | Yes | No | No |
+| Promote and demote managers of the issue | Yes | Yes | No | No |
+| Open, close, reopen | Yes | Yes | No | No |
+| Set the `public` flag | Yes | Yes | No | No |
+| Archive | Yes | Yes | No | No |
+| Obtain credential, vote | Only if voter | Only if voter | Yes | No |
+| View results when `closed` or `archived` | Yes | Yes | Yes | Only if `public` |
+| View tally or turnout while `open` | No | No | No | No |
+| Read audit log | All | Own issues | No | No |
+
+State machine: `draft → open ⇄ closed → archived`. `archived` is terminal. At most one issue is outside `archived` at any time (ISS-12); the storage layout stays per-issue so this limit can be lifted later without migration.
+
+Public results are served without a session. The handler returns only the issue text, the choice text, and the counts, and only for issues that are `public` and `closed` or `archived`.
+
+---
+
+## 6. Storage
+
+```
+data/
+  lock                               single-instance lock (flock)
+  site/users.json.enc                email, administrator flag
+  audit/audit.jsonl.enc              append-only, hash-chained
+  issues/<issue-id>/
+    issue.json.enc                   text, options, state, public flag, managers, voters
+    signing-key.enc                  issue RSA private key; deleted at archive
+    issuance.json.enc                voter email → blinded value, blind signature; deleted at archive
+    ballots.json.enc                 all ballots for the issue; deleted at archive
+    results.json.enc                 counts, written at each close
+```
+
+- **Encryption.** AES-256-GCM, key from `DATA_ENCRYPTION_KEY`, fresh random nonce on every write, file's relative path as associated data so one encrypted file cannot be substituted for another. Replacing a file with an older version of itself is not detected.
+- **What the key protects.** Backups and copied disks, provided `.env` is not stored with them. Anyone holding both has the plaintext; anonymity then rests on the blind signatures, which is why ANON-1 does not depend on this key.
+- **Ballots are one file per issue, not one file per ballot.** Per-ballot files would give each ballot a modification time. The file is rewritten whole on every change with entries sorted by ballot identifier, so file order carries no arrival order.
+- **No identity crosses between `issuance.json.enc` and `ballots.json.enc`.** No field, timestamp, or counter is shared. This is the central invariant and should have a dedicated test.
+- **Writes.** Temporary file, fsync, rename, fsync directory. Directories `0700`, files `0600`. One mutex serialises all writes in process, plus `flock` on `data/lock` to stop a second instance.
+- **Archive.** Writes the final `results.json.enc`, then deletes the signing key, issuance record, and ballots. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, and earlier backups keep the files until they expire (14 days).
+- **Backup.** A subcommand of the binary takes the store lock and writes a consistent copy of `DATA_DIR` to a given destination. It skips `issuance.json.enc` and `ballots.json.enc` of an issue in state `open`. Files are copied still encrypted.
+- **Audit log.** Each record holds the hash of the previous record, so removal or alteration of a record is detectable.
+
+---
+
+## 7. Transport and HTTP hardening
+
+- TLS 1.3 minimum, served by the Go binary on 443. Port 80 serves only ACME challenges and a redirect.
+- Certificate from Let's Encrypt via `golang.org/x/crypto/acme/autocert`. The binary requests, installs, and renews it; no manual certificate handling. Certificate files named in `.env` remain as a fallback. Operator steps are in `HANDOFF.md` section 8.
+- The ACME account key and certificate private key are cached in `DATA_DIR/acme/` (`0700`).
+- Binding 443 and 80 without root: systemd `AmbientCapabilities=CAP_NET_BIND_SERVICE`, service runs as a dedicated unprivileged user.
+- Headers: `Strict-Transport-Security`, `Content-Security-Policy` (`default-src 'self'`; `script-src 'self' 'wasm-unsafe-eval'`, which the WebAssembly module requires; no inline script), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, `Cache-Control: no-store` on all dynamic responses.
+- Static assets are embedded with `go:embed`; nothing is loaded from another origin.
+- **No access log.** Application logs carry no client address and no entry for `/anon/` requests beyond aggregate error counts.
+- Rate limiting on `/anon/` is held in memory only and never written out. An invalid credential is rejected before any disk access.
+
+---
+
+## 8. Configuration (`.env`)
+
+| Variable | Meaning |
+|---|---|
+| `PUBLIC_HOSTNAME` | `vote.techlab.csun.edu` |
+| `OIDC_ISSUER_URL` | `https://sso.techlab.csun.edu/realms/lab` |
+| `OIDC_CLIENT_ID` | Keycloak client identifier |
+| `OIDC_CLIENT_SECRET` | Keycloak client secret |
+| `ROOT_ADMIN_EMAIL` | Initial administrator; cannot be demoted |
+| `DATA_DIR` | Path of the data directory |
+| `DATA_ENCRYPTION_KEY` | 32 random bytes, base64 |
+| `TLS_MODE` | `acme` or `files` |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | Used when `TLS_MODE=files` |
+| `ACME_CONTACT_EMAIL` | Used when `TLS_MODE=acme` |
+| `ACME_DIRECTORY_URL` | Optional. Set to the Let's Encrypt staging directory while testing, unset for production |
+
+`.env` is installed at `/etc/votingapp/.env`, mode `0600`, owned by the service account `votingapp`, excluded from version control. A `.env.example` with no secrets is committed.
+
+---
+
+## 9. Proposed code layout
+
+```
+cmd/votingapp/        process entry point, wiring
+internal/config/      .env loading and validation
+internal/store/       encrypted atomic JSON file store
+internal/auth/        OIDC login, sessions, anti-forgery tokens
+internal/roles/       authorisation decisions (table in section 5)
+internal/issue/       issue state machine, voter and manager lists
+internal/credential/  blind-signature issuance
+internal/ballot/      ballot verification, storage, tally
+internal/audit/       hash-chained audit log
+internal/backup/      consistent copy of the data directory, omitting open-issue ballot data
+internal/web/         HTTP handlers, split into authenticated and anonymous
+cmd/blindwasm/        WebAssembly wrapper around the blind-signature library (browser build)
+web/                  templates, CSS, JavaScript, compiled WebAssembly module (embedded)
+```
+
+`internal/credential` and `internal/ballot` must not import each other, and `internal/ballot` must not import `internal/auth`. This makes the separation in section 6 checkable by the compiler and by an import-graph test.

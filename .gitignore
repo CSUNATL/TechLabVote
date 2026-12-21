@@ -1,0 +1,10 @@
+# Secrets. Only the template is committed.
+.env
+.env.*
+!.env.example
+
+# Application data: encrypted, but it must never leave the host through git.
+/data/
+
+# Compiled binary.
+/votingapp
