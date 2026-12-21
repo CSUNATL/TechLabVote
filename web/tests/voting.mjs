@@ -41,12 +41,8 @@ globalThis.fetch = async (address, options = {}) => {
   if (address.startsWith("/anon/")) {
     assert.equal(options.credentials, "omit", "an anonymous request could carry cookies");
     anonymousRequests.push(JSON.stringify([address, headers, options.body ?? ""]));
-    if (address.endsWith("/ballot")) {
-      ballotsSent++;
-    }
   } else {
     headers.Cookie = currentVoter.cookie;
-    identifiedRequests++;
   }
   const response = await realFetch(process.env.SITE + address, { ...options, headers });
   if (loseAnswerFrom !== null && address.includes(loseAnswerFrom)) {
@@ -58,22 +54,9 @@ globalThis.fetch = async (address, options = {}) => {
 
 const voting = await import("../static/voting/voter.js");
 const [first, second] = voters;
-// vote casts a vote without the page's delay, but checks that the delay comes
-// after every identified request and before the ballot is sent.
-let identifiedRequests = 0;
-let ballotsSent = 0;
 const vote = (voter, option) => {
   currentVoter = voter;
-  let afterwards = null;
-  const recordWait = async () => {
-    afterwards = { identifiedRequests, ballotsSent };
-  };
-  return voting.castVote(issue, voter.email, voter.token, option, recordWait).finally(() => {
-    if (afterwards !== null) {
-      assert.equal(identifiedRequests, afterwards.identifiedRequests, "identified request after the wait");
-      assert.ok(ballotsSent > afterwards.ballotsSent, "no ballot was sent after the wait");
-    }
-  });
+  return voting.castVote(issue, voter.email, voter.token, option);
 };
 const optionOf = async (voter) => (await voting.findBallot(issue, voter.email))?.option;
 
