@@ -11,6 +11,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -134,6 +135,51 @@ func (box *Box) Count(issueID string, optionCount int) ([]int, error) {
 	return counts, nil
 }
 
+// LookupRequest asks for the current version of a ballot. Only the holder of the
+// ballot access key can make one, and the answer reveals nothing the holder could
+// not already change.
+type LookupRequest struct {
+	// BallotKey is the public half of the ballot access key, in PKIX form.
+	BallotKey []byte `json:"ballotKey"`
+	// Challenge is a fresh value from the server, so that a request cannot be
+	// replayed later. The caller checks that it is fresh.
+	Challenge []byte `json:"challenge"`
+	// Signature is the ballot access key's signature over lookupText.
+	Signature []byte `json:"signature"`
+}
+
+// Found is the current version of a ballot, as a lookup returns it.
+type Found struct {
+	Option  int    `json:"option"`
+	Counter uint64 `json:"counter"`
+}
+
+// Lookup returns the current version of the ballot cast with the request's key,
+// or found false if none was cast. It returns ErrInvalid unless the key signed
+// the request.
+func (box *Box) Lookup(issueID string, request LookupRequest) (current Found, found bool, err error) {
+	text := lookupText(issueID, request.Challenge)
+	if !isSignedBy(request.BallotKey, text, request.Signature) {
+		return Found{}, false, ErrInvalid
+	}
+	box.mutex.Lock()
+	defer box.mutex.Unlock()
+	ballots, err := box.load(issueID)
+	if err != nil {
+		return Found{}, false, err
+	}
+	stored, found := ballots[identifierOf(request.BallotKey)]
+	return Found{Option: stored.Option, Counter: stored.Counter}, found, nil
+}
+
+// lookupText is what the ballot access key signs to look up its ballot.
+// web/static/voting/ballotkey.js must produce the same text. It differs from
+// signedText, so that neither signature can stand in for the other.
+func lookupText(issueID string, challenge []byte) string {
+	return fmt.Sprintf("TechLab Vote ballot lookup, version 1\nissue %s\nchallenge %s",
+		issueID, base64.StdEncoding.EncodeToString(challenge))
+}
+
 // Discard deletes an issue's ballots (STOR-4). It is meant for archived issues,
 // whose counts are kept elsewhere, and may be repeated.
 func (box *Box) Discard(issueID string) error {
@@ -167,25 +213,27 @@ func (submission Submission) verify(issueID string, issueKey *rsa.PublicKey, opt
 	if blind.Verify(issueKey, submission.BallotKey, submission.Credential) != nil {
 		return ErrInvalid
 	}
-	if !submission.hasValidSignature(issueID) {
+	text := signedText(issueID, submission.Option, submission.Counter)
+	if !isSignedBy(submission.BallotKey, text, submission.Signature) {
 		return ErrInvalid
 	}
 	return nil
 }
 
-// hasValidSignature reports whether the ballot access key signed this ballot.
-func (submission Submission) hasValidSignature(issueID string) bool {
-	parsed, err := x509.ParsePKIXPublicKey(submission.BallotKey)
+// isSignedBy reports whether signature is a ballot access key's signature over
+// text. The key must be P-256, in PKIX form.
+func isSignedBy(ballotKey []byte, text string, signature []byte) bool {
+	parsed, err := x509.ParsePKIXPublicKey(ballotKey)
 	if err != nil {
 		return false
 	}
 	key, isECDSA := parsed.(*ecdsa.PublicKey)
-	if !isECDSA || key.Curve != elliptic.P256() || len(submission.Signature) != signatureLength {
+	if !isECDSA || key.Curve != elliptic.P256() || len(signature) != signatureLength {
 		return false
 	}
-	digest := sha256.Sum256([]byte(signedText(issueID, submission.Option, submission.Counter)))
-	r := new(big.Int).SetBytes(submission.Signature[:signatureLength/2])
-	s := new(big.Int).SetBytes(submission.Signature[signatureLength/2:])
+	digest := sha256.Sum256([]byte(text))
+	r := new(big.Int).SetBytes(signature[:signatureLength/2])
+	s := new(big.Int).SetBytes(signature[signatureLength/2:])
 	return ecdsa.Verify(key, digest[:], r, s)
 }
 
@@ -198,6 +246,11 @@ func signedText(issueID string, option int, counter uint64) string {
 
 // identifier returns the name under which a ballot is stored.
 func (submission Submission) identifier() string {
-	hash := sha256.Sum256(submission.BallotKey)
+	return identifierOf(submission.BallotKey)
+}
+
+// identifierOf returns the name under which the ballot of a key is stored.
+func identifierOf(ballotKey []byte) string {
+	hash := sha256.Sum256(ballotKey)
 	return hex.EncodeToString(hash[:])
 }

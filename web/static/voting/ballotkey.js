@@ -23,6 +23,14 @@ export async function signVote(privateKey, issue, option, counter) {
   return toBase64(await sign(privateKey, new TextEncoder().encode(text)));
 }
 
+// signLookup returns the signature with which the holder of the key asks for the
+// ballot's current version, as base64 text. The text signed must match lookupText
+// in internal/ballot/ballot.go.
+export async function signLookup(privateKey, issue, challenge) {
+  const text = `TechLab Vote ballot lookup, version 1\nissue ${issue}\nchallenge ${challenge}`;
+  return toBase64(await sign(privateKey, new TextEncoder().encode(text)));
+}
+
 // isKeyPair reports whether the two halves belong together, by a trial signature.
 export async function isKeyPair(privateKey, publicKey) {
   try {

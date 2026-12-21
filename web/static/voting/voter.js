@@ -4,11 +4,11 @@
 // Every function takes the issue's number and the voter's email address. The
 // address only selects the right stored ballot and is never sent.
 
-import { generateBallotKey, isKeyPair, signVote } from "./ballotkey.js";
+import { generateBallotKey, isKeyPair, signLookup, signVote } from "./ballotkey.js";
 import { blind, unblind } from "./blinding.js";
 import { fromBase64, toBase64 } from "./bytes.js";
 import { readKeyFile, writeKeyFile } from "./keyfile.js";
-import { fetchSigningKey, Refusal, requestCredential, sendBallot } from "./server.js";
+import { fetchSigningKey, lookUpBallot, Refusal, requestCredential, sendBallot } from "./server.js";
 import { loadBallot, removeBallot, saveBallot } from "./storage.js";
 
 // findBallot returns this browser's ballot for the issue, or null if there is none.
@@ -93,6 +93,25 @@ async function deliverVote(issue, ballot, option) {
       counter = problem.counter + 1;
     }
   }
+}
+
+// refreshBallot brings this browser's record of the ballot in line with the
+// server's, which may have changed from another browser or be unknown here after
+// a restore. It does nothing if this browser holds no ballot access key.
+export function refreshBallot(issue, voter) {
+  return navigator.locks.request("techlab-vote", async () => {
+    const ballot = await findBallot(issue, voter);
+    if (ballot === null || ballot.credential === undefined) {
+      return;
+    }
+    const sign = (challenge) => signLookup(ballot.privateKey, issue, challenge);
+    const current = await lookUpBallot(issue, ballot.publicKey, sign);
+    if (!current.found) {
+      await saveBallot(issue, voter, { ...ballot, option: null });
+    } else if (current.counter >= ballot.counter) {
+      await saveBallot(issue, voter, { ...ballot, option: current.option, counter: current.counter });
+    }
+  });
 }
 
 // exportBallot returns the text of a ballot access key file for the voter to keep.

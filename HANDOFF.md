@@ -20,7 +20,7 @@ Everything marked **[D]** in `REQUIREMENTS.md`. In brief:
 - Anonymity is cryptographic (blind signatures) and holds against the server operator and a disk holder. Client-side JavaScript is accepted.
 - Administrators and managers cannot see who has voted. Nobody sees a tally or turnout while voting is open.
 - Votes can be changed while open. The linking secret stays in the browser and can be downloaded, optionally passphrase-protected, and restored.
-- No receipts in the first version (deferred by the owner; may be added later).
+- No receipts. The holder of a ballot access key can look up its current vote (ANON-9, decided by the owner on 2026-12-21).
 - Admin-defined issue text and choice text, frozen permanently once the issue is first opened.
 - Per-issue voter and manager lists, all subsets of the site user list.
 - One non-archived issue at a time.
@@ -41,7 +41,7 @@ None outstanding. All proposals are resolved:
 | ID | Outcome |
 |---|---|
 | P-1 | Accepted. Secret in browser local storage, not a cookie. |
-| P-2 | Deferred by owner. No receipt and no ballot lookup in the first version. The fitting design if added later is in `ARCHITECTURE.md` section 3.5. |
+| P-2 | Decided by owner on 2026-12-21: lookup by ballot access key, no other receipt. Design in `ARCHITECTURE.md` section 3.5. |
 | P-5 | Changed by owner. Credential is issued automatically at first vote, not at first view, so a voter who has not voted cannot be locked out. Cost: see section 6. Owner confirmed on 2026-12-21 with the cost stated (a holder of the disk and `.env` key can see who voted, not how). |
 | P-11 | Decided: established library. Go blind-signature library compiled to WebAssembly. |
 | P-13 | Accepted. Exactly one choice per ballot; at least two choices per issue. |
@@ -116,7 +116,7 @@ From `ARCHITECTURE.md` sections 2 and 3. These are properties of the chosen appr
 - A voter who loses both their browser storage and their ballot access key file after voting cannot change their vote. No recovery is possible without allowing double voting. A voter who has not yet voted is unaffected.
 - **Because credentials are issued at first vote, the server's issuance record is effectively a list of who voted** (not how). The application shows it to nobody, but a person holding the disk and the `.env` key can read it. This weakens "administrators cannot see who has voted" from a cryptographic guarantee to an application-level one for anyone with that access. Issuing at first view instead would hide participation but reintroduce the lockout.
 - Anonymity against a malicious operator depends on the code the server delivers to the browser and on the operator not correlating network traffic. Blind signatures defeat inspection of stored data; they do not defeat an operator who rewrites the client code or records connections.
-- A malicious operator can add ballots. The design protects anonymity from the operator, not the tally. With no receipts and the ballot list unpublished, a voter cannot confirm their ballot was recorded and the counts cannot be independently recounted.
+- A malicious operator can add ballots. The design protects anonymity from the operator, not the tally. With the ballot list unpublished, the counts cannot be independently recounted; a voter can only confirm through the lookup that their own ballot is held.
 - **Votes survive a crash or reboot, so they are on disk, and old file versions may be recoverable.** Someone with the disk and the `.env` key could then link voters to ballots. Accepted by the owner on 2026-12-21; see `ARCHITECTURE.md` section 2.1 for mitigations.
 
 ## 7. Coding standards (owner's, mandatory)

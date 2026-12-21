@@ -41,7 +41,9 @@ type site struct {
 	logger *slog.Logger
 	pages  pageSet
 	// keyRequests and ballotRequests limit the anonymous endpoints.
-	keyRequests, ballotRequests *rateLimiter
+	keyRequests, ballotRequests, lookupRequests *rateLimiter
+	// challenges makes the fresh values that ballot lookups sign.
+	challenges *challengeMaker
 }
 
 // New returns the handler for the whole site.
@@ -58,6 +60,8 @@ func New(parts Parts) (http.Handler, error) {
 		Parts: parts, logger: parts.Logger, pages: pages,
 		keyRequests:    newRateLimiter(keyRequestsPerMinute),
 		ballotRequests: newRateLimiter(ballotRequestsPerMinute),
+		lookupRequests: newRateLimiter(lookupRequestsPerMinute),
+		challenges:     newChallengeMaker(),
 	}
 
 	parts.Login.ShowMessage = func(response http.ResponseWriter, status int, title, message string) {
@@ -74,6 +78,8 @@ func New(parts Parts) (http.Handler, error) {
 	routes.HandleFunc("GET "+auth.CallbackPath, parts.Login.CompleteLogin)
 	routes.HandleFunc("GET /anon/issues/{id}/key", anonymousOnly(site.rateLimited(site.keyRequests, site.showSigningKey)))
 	routes.HandleFunc("POST /anon/issues/{id}/ballot", anonymousOnly(site.rateLimited(site.ballotRequests, site.castBallot)))
+	routes.HandleFunc("GET /anon/issues/{id}/challenge", anonymousOnly(site.rateLimited(site.lookupRequests, site.giveChallenge)))
+	routes.HandleFunc("POST /anon/issues/{id}/ballot/lookup", anonymousOnly(site.rateLimited(site.lookupRequests, site.lookUpBallot)))
 	routes.Handle("/u/", parts.Login.RequireSession(site.memberRoutes()))
 
 	return site.recoverFromPanic(withSecurityHeaders(http.MaxBytesHandler(routes, maximumRequestBytes))), nil

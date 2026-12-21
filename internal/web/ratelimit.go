@@ -15,6 +15,8 @@ import (
 const (
 	keyRequestsPerMinute    = 120
 	ballotRequestsPerMinute = 60
+	// A lookup takes two requests: the challenge and the lookup itself.
+	lookupRequestsPerMinute = 120
 )
 
 // textTooManyRequests explains a refusal by the rate limit.

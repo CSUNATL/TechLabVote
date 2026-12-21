@@ -29,7 +29,7 @@ The session cookie is scoped with `Path=/u`, so the browser does not send it to 
 | Honest-but-curious operator | Runs the audited binary, reads its files and logs | Same as disk holder. |
 | Malicious operator | Modifies the binary, the served JavaScript, or captures network traffic | **Not fully defended.** See 2.2. |
 | Network observer | Sees TLS traffic metadata | Sees that a client talked to the server; cannot see content. |
-| Coercer | Demands proof of how someone voted | No receipt exists and the server offers no ballot lookup, so the voter has nothing that proves their vote. A coercer who obtains the ballot access key file can overwrite the vote while the issue is open. |
+| Coercer | Demands proof of how someone voted | The holder of the ballot access key can look up the ballot's current option (ANON-9), so a voter can show a coercer their vote at that moment. The voter can change it afterwards, until voting closes, and the coercer cannot tell. A coercer who obtains the ballot access key file can overwrite the vote while the issue is open, with or without the lookup. |
 
 ### 2.1 Residual leakage with an honest server
 
@@ -106,13 +106,17 @@ The server verifies the credential, verifies the ballot signature, checks the is
 - The counter stops an old signed request from being replayed to revert a vote. It is a per-ballot integer, not a global sequence, so it reveals nothing about ordering between voters.
 - The response is a bare accepted or rejected, with one exception: if the counter is too low, the answer includes the stored counter. Only the holder of the ballot access key can get that answer. It lets a voter continue after restoring a key file that is older than their last change. The browser records the chosen option in local storage, next to the ballot access key, so it can show the voter their current choice on a later visit. That display is the browser's own memory, not a confirmation from the server.
 
-### 3.5 Receipts (deferred, not built)
+### 3.5 Ballot lookup
 
-The first version has no receipt and no endpoint that returns a recorded ballot (ANON-9). The anonymous surface is write-only.
+The holder of a ballot access key can learn which option its ballot names now (ANON-9). The voting page uses this to highlight the current vote whenever it loads and after a key file is restored.
 
-If receipts are added later, the design that fits is: the ballot identifier is the receipt, and `GET /anon/issues/{id}/ballot/{ballot identifier}` returns the recorded option while the issue is open or closed. It needs no change to stored data. It would let a voter prove their vote to a third party, which the current design does not.
+1. The browser fetches `GET /anon/issues/{id}/challenge` anonymously. The challenge is the current time and an HMAC over that time and the issue, keyed with a secret made at program start. It is valid for two minutes and needs no stored state; a restart invalidates outstanding challenges.
+2. The browser signs `TechLab Vote ballot lookup, version 1`, the issue, and the challenge with the ballot access key, and posts the public key, the challenge, and the signature to `/anon/issues/{id}/ballot/lookup`, anonymously.
+3. The server checks the challenge and the signature, and answers with whether a ballot exists for that key, and if so its option and counter. It answers only while voting is open.
 
-Consequence of having neither receipts nor a published ballot list (ANON-16): a voter cannot confirm that the server recorded their ballot, and nobody outside the server can recount the totals. The published counts are taken on trust in the operator.
+The lookup is subject to the same timing correlation as ballots (section 2, item 2): it follows the logged-in page load from the same address.
+
+Consequence of having no published ballot list (ANON-16): a voter can confirm through the lookup that the server holds their ballot, but nobody outside the server can recount the totals. The published counts are taken on trust in the operator.
 
 ### 3.6 Ballot access key file (backup and restore)
 

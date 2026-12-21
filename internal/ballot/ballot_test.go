@@ -188,3 +188,47 @@ func TestDiscardDeletesBallots(t *testing.T) {
 	must(t, box.Discard("1"))
 	expectCounts(t, box, 0, 0, 0)
 }
+
+// lookup returns a lookup request signed by the owner.
+func (owner owner) lookup(t *testing.T, issueID string, challenge []byte) LookupRequest {
+	t.Helper()
+	digest := sha256.Sum256([]byte(lookupText(issueID, challenge)))
+	r, s, err := ecdsa.Sign(rand.Reader, owner.key, digest[:])
+	must(t, err)
+	signature := slices.Concat(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32)))
+	return LookupRequest{owner.publicKey, challenge, signature}
+}
+
+func TestLookupReturnsOnlyTheOwnersCurrentBallot(t *testing.T) {
+	box, _ := newBox(t)
+	owner, other := newOwner(t, issueKey(), elliptic.P256()), newOwner(t, issueKey(), elliptic.P256())
+	challenge := []byte("fresh")
+
+	if _, found, err := box.Lookup("1", owner.lookup(t, "1", challenge)); found || err != nil {
+		t.Errorf("before voting: found %t, error %v", found, err)
+	}
+	must(t, box.cast(owner.vote(t, "1", 1, 1)))
+	must(t, box.cast(owner.vote(t, "1", 3, 4)))
+	current, found, err := box.Lookup("1", owner.lookup(t, "1", challenge))
+	if !found || err != nil || current != (Found{Option: 3, Counter: 4}) {
+		t.Errorf("found %v %t, error %v", current, found, err)
+	}
+
+	forged := owner.lookup(t, "1", challenge)
+	forged.BallotKey = other.publicKey
+	refused := map[string]LookupRequest{
+		"other key": forged,
+		"other challenge": func() LookupRequest {
+			request := owner.lookup(t, "1", challenge)
+			request.Challenge = []byte("old")
+			return request
+		}(),
+		"other issue":      owner.lookup(t, "2", challenge),
+		"ballot signature": {owner.publicKey, challenge, owner.vote(t, "1", 3, 4).Signature},
+	}
+	for description, request := range refused {
+		if _, _, err := box.Lookup("1", request); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: error %v", description, err)
+		}
+	}
+}

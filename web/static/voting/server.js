@@ -40,6 +40,18 @@ export async function sendBallot(issue, submission) {
   });
 }
 
+// lookUpBallot asks anonymously which option the ballot of a key names now. The
+// key's holder proves possession by signing a fresh challenge from the server.
+// The answer is {found, option, counter}.
+export async function lookUpBallot(issue, ballotKey, signChallenge) {
+  const { challenge } = await sendAnonymously(`/anon/issues/${issue}/challenge`, { method: "GET" });
+  return sendAnonymously(`/anon/issues/${issue}/ballot/lookup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ballotKey, challenge, signature: await signChallenge(challenge) }),
+  });
+}
+
 // sendAnonymously makes a request without cookies or anything else that says who
 // is calling.
 async function sendAnonymously(address, options) {

@@ -101,9 +101,15 @@ await assert.rejects(voting.importBallot(issue, first.email, "{}", ""), /not a b
 await assert.rejects(voting.importBallot("2", first.email, plainFile, ""), Error);
 await voting.importBallot(issue, first.email, protectedFile, "correct horse");
 assert.equal(await optionOf(first), null);
+await voting.refreshBallot(issue, first.email);
+assert.equal(await optionOf(first), 1, "a restored key learns its current vote");
 await vote(first, 2);
 await vote(first, 1);
 storage = originalStorage;
+const staleCounter = (await voting.findBallot(issue, first.email)).counter;
+await voting.refreshBallot(issue, first.email);
+assert.equal(await optionOf(first), 1, "a stale browser learns the vote changed elsewhere");
+assert.ok((await voting.findBallot(issue, first.email)).counter > staleCounter, "the newer counter is taken over");
 await vote(first, 2);
 assert.equal(await optionOf(first), 2);
 

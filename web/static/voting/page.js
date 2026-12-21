@@ -1,6 +1,6 @@
 // Connects the voting form on an issue's page to voter.js.
 
-import { castVote, exportBallot, findBallot, forgetBallot, importBallot } from "./voter.js";
+import { castVote, exportBallot, findBallot, forgetBallot, importBallot, refreshBallot } from "./voter.js";
 
 const panel = document.getElementById("voting");
 const { issue, voter, token } = panel.dataset;
@@ -102,6 +102,16 @@ async function perform(place, progress, action) {
   }
 }
 
+// refreshQuietly updates the stored ballot from the server. If that fails, the
+// page still works with what this browser remembers, so the failure is not shown.
+async function refreshQuietly() {
+  try {
+    await refreshBallot(issue, voter);
+  } catch {
+    // The highlight may be out of date until the next vote or visit.
+  }
+}
+
 // offerDownload saves text as a file on the voter's computer.
 function offerDownload(text, name) {
   const link = document.createElement("a");
@@ -137,6 +147,7 @@ restoreForm.addEventListener("submit", (event) => {
   perform(keyStatus, "Reading the file…", async () => {
     await importBallot(issue, voter, await file.files[0].text(), passphrase.value);
     restoreForm.reset();
+    await refreshQuietly();
     return "Your ballot access key was restored.";
   });
 });
@@ -153,4 +164,7 @@ forgetButton.addEventListener("click", () => {
 });
 
 panel.hidden = false;
-perform(status, "Loading…", async () => "");
+perform(status, "Loading…", async () => {
+  await refreshQuietly();
+  return "";
+});

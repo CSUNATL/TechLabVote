@@ -138,6 +138,64 @@ func (site *site) castBallot(response http.ResponseWriter, request *http.Request
 	}
 }
 
+// challengeResponse carries a fresh value for a ballot lookup to sign.
+type challengeResponse struct {
+	Challenge []byte `json:"challenge"`
+}
+
+// lookupResponse tells the holder of a ballot access key how their ballot stands.
+type lookupResponse struct {
+	// Found is false if no ballot was cast with the key.
+	Found   bool   `json:"found"`
+	Option  int    `json:"option,omitempty"`
+	Counter uint64 `json:"counter,omitempty"`
+}
+
+// giveChallenge returns a fresh value for a ballot lookup, while voting is open.
+func (site *site) giveChallenge(response http.ResponseWriter, request *http.Request) {
+	id := request.PathValue("id")
+	err := site.Issues.WhileOpen(id, func(issue.Issue) error { return nil })
+	if err != nil {
+		site.sendJSON(response, http.StatusConflict, errorResponse{Error: textNotOpen})
+		return
+	}
+	site.sendJSON(response, http.StatusOK, challengeResponse{site.challenges.make(id)})
+}
+
+// lookUpBallot tells the holder of a ballot access key which option their ballot
+// names now. Whoever asks is unknown, and nothing about it may be logged. The
+// voter can already change the ballot with the key, so the answer gives them no
+// new power; it is refused unless the key signed a fresh challenge.
+func (site *site) lookUpBallot(response http.ResponseWriter, request *http.Request) {
+	var lookup ballot.LookupRequest
+	if err := json.NewDecoder(request.Body).Decode(&lookup); err != nil {
+		site.sendJSON(response, http.StatusBadRequest, errorResponse{Error: ballot.ErrInvalid.Error()})
+		return
+	}
+	id := request.PathValue("id")
+	if !site.challenges.isFresh(id, lookup.Challenge) {
+		site.sendJSON(response, http.StatusForbidden, errorResponse{Error: "the request has expired; please try again"})
+		return
+	}
+	var answer lookupResponse
+	err := site.Issues.WhileOpen(id, func(issue.Issue) error {
+		current, found, err := site.Ballots.Lookup(id, lookup)
+		answer = lookupResponse{Found: found, Option: current.Option, Counter: current.Counter}
+		return err
+	})
+	switch {
+	case err == nil:
+		site.sendJSON(response, http.StatusOK, answer)
+	case errors.Is(err, issue.ErrWrongState):
+		site.sendJSON(response, http.StatusConflict, errorResponse{Error: textNotOpen})
+	case errors.Is(err, ballot.ErrInvalid):
+		site.sendJSON(response, http.StatusForbidden, errorResponse{Error: err.Error()})
+	default:
+		site.logger.Error("ballot could not be read", "reason", err)
+		site.sendJSON(response, http.StatusInternalServerError, errorResponse{Error: textServerFault})
+	}
+}
+
 // encodedSigningKey returns an issue's public signing key in PKIX form.
 func (site *site) encodedSigningKey(issueID string) ([]byte, error) {
 	publicKey, err := site.Credentials.PublicKey(issueID)
