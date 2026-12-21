@@ -4,7 +4,7 @@
 {{$address := printf "/u/issues/%s" $issue.ID}}
 <p><span class="state">{{$issue.State}}</span> {{if $issue.ResultsPublic}}<span class="state">public results</span>{{end}}</p>
 <div class="wording">{{$issue.Text}}</div>
-{{if .Content.Results}}
+{{if .Content.Results.Options}}
 <h2>Results</h2>
 {{template "counts" .Content.Results}}
 {{else}}
@@ -63,11 +63,18 @@
 <label class="inline"><input type="checkbox" required> I understand that no voter can be added after closing, even if voting is reopened.</label>
 <button>Close voting</button>
 </form>
-{{else}}
+{{else if eq $issue.State "closed"}}
+<p>Voting is closed. Nobody, including you, can see the results until they are revealed. Until then, voting can be reopened.</p>
 <form method="post" action="{{$address}}/reopen">{{template "token" $visitor}}<button>Reopen voting</button></form>
+<form method="post" action="{{$address}}/reveal">
+{{template "token" $visitor}}
+<label class="inline"><input type="checkbox" required> I understand that voting can never be reopened once the results are revealed.</label>
+<button>Reveal results</button>
+</form>
+{{else}}
 <form method="post" action="{{$address}}/archive">
 {{template "token" $visitor}}
-<label class="inline"><input type="checkbox" required> I understand that an archived issue can never be changed or reopened.</label>
+<label class="inline"><input type="checkbox" required> I understand that an archived issue can never be changed.</label>
 <button>Archive</button>
 </form>
 {{end}}
@@ -76,10 +83,10 @@
 <section>
 <h2>Who sees the results</h2>
 {{if $issue.ResultsPublic}}
-<p>Anyone, without logging in, at <a href="/results">{{.Content.SiteURL}}results</a> once voting is closed.</p>
+<p>Anyone, without logging in, at <a href="/results">{{.Content.SiteURL}}results</a> once they are revealed.</p>
 <form method="post" action="{{$address}}/make-private">{{template "token" $visitor}}<button>Limit to voters, managers, and administrators</button></form>
 {{else}}
-<p>Only this issue's voters and managers, and administrators, once voting is closed.</p>
+<p>Only this issue's voters and managers, and administrators, once they are revealed.</p>
 <form method="post" action="{{$address}}/make-public">{{template "token" $visitor}}<button>Make public</button></form>
 {{end}}
 </section>

@@ -280,13 +280,15 @@ func TestPublicResults(t *testing.T) {
 	admin.mustPost("/u/issues/1/make-public", nil)
 	expectShown("open and public", false)
 	admin.mustPost("/u/issues/1/close", nil)
-	expectShown("closed and public", true)
-	admin.mustPost("/u/issues/1/make-private", nil)
-	expectShown("closed and private", false)
-	admin.mustPost("/u/issues/1/make-public", nil)
+	expectShown("closed and public", false)
 	admin.mustPost("/u/issues/1/reopen", nil)
 	expectShown("reopened", false)
 	admin.mustPost("/u/issues/1/close", nil)
+	admin.mustPost("/u/issues/1/reveal", nil)
+	expectShown("revealed and public", true)
+	admin.mustPost("/u/issues/1/make-private", nil)
+	expectShown("revealed and private", false)
+	admin.mustPost("/u/issues/1/make-public", nil)
 	admin.mustPost("/u/issues/1/archive", nil)
 	expectShown("archived and public", true)
 }
@@ -365,13 +367,13 @@ func TestIssueLifeThroughPages(t *testing.T) {
 	manager := site.logIn(t, alice)
 	manager.mustPost("/u/issues/1/edit", url.Values{"text": {"Shall we paint it <b>red</b>?"}, "options": {"Yes\nNo\nLater"}})
 	expectContains(t, manager.get("/u/issues/1"), "&lt;b&gt;red&lt;/b&gt;", "Later", bob, "Open voting")
-	for _, step := range []string{"open", "make-public", "close", "reopen", "close", "archive"} {
+	for _, step := range []string{"open", "make-public", "close", "reopen", "close", "reveal", "archive"} {
 		manager.mustPost("/u/issues/1/"+step, nil)
 	}
 	archived := manager.get("/u/issues/1")
 	expectContains(t, archived, "archived", "public results")
 	expectLacks(t, archived, "Reopen voting", "Make manager", "Add voters")
-	expectContains(t, manager.get("/u/issues/1/audit"), "issue.archive", "results.make-public")
+	expectContains(t, manager.get("/u/issues/1/audit"), "issue.archive", "results.reveal", "results.make-public")
 	expectContains(t, admin.get(adminPath), "Create draft", "Past issues", "/u/issues/1")
 
 	// Only administrators may delete an archived issue.
@@ -454,10 +456,21 @@ func TestResultsShowWhatEachMaySee(t *testing.T) {
 	site := newTestSite(t)
 	admin := site.logIn(t, root)
 	site.createIssue(t, admin)
-	for _, step := range []string{"open", "close"} {
-		admin.mustPost("/u/issues/1/"+step, nil)
-	}
+	admin.mustPost("/u/issues/1/open", nil)
+	admin.mustPost("/u/issues/1/voters/add", url.Values{"emails": {alice}})
+	admin.mustPost("/u/issues/1/close", nil)
 	admin.mustPost("/u/users/add", url.Values{"emails": {"dave@example.edu"}})
+
+	// Closing alone shows nobody anything, not even administrators.
+	expectContains(t, admin.get("/u/issues/1"), "Reveal results", "Reopen voting")
+	for _, page := range []result{admin.get("/u/issues/1"), admin.get(memberResultsPath), site.logIn(t, bob).get(memberResultsPath)} {
+		expectLacks(t, page, "Votes counted", "<th>Votes</th>")
+	}
+	admin.mustPost("/u/issues/1/reveal", nil)
+	expectLacks(t, admin.get("/u/issues/1"), "Reopen voting")
+	numbers := "Votes counted: 0. Eligible voters: 2. Voters added after voting opened: 1."
+	expectContains(t, admin.get("/u/issues/1"), numbers)
+	expectContains(t, admin.get(memberResultsPath), numbers)
 	outsider := site.logIn(t, "dave@example.edu")
 
 	private := "visible only to this issue"

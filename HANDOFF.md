@@ -18,7 +18,7 @@ Everything marked **[D]** in `REQUIREMENTS.md`. In brief:
 - Certificate from Let's Encrypt, obtained and renewed by the binary.
 - Login through Keycloak realm `lab` at `sso.techlab.csun.edu`, confidential client, match on `email`, no `email_verified` requirement.
 - Anonymity is cryptographic (blind signatures) and holds against the server operator and a disk holder. Client-side JavaScript is accepted.
-- Administrators and managers cannot see who has voted. Nobody sees a tally or turnout while voting is open.
+- Administrators and managers cannot see who has voted. Nobody sees a tally or turnout before the results are revealed.
 - Votes can be changed while open. The linking secret stays in the browser and can be downloaded, optionally passphrase-protected, and restored.
 - No lasting receipts. The holder of a ballot access key can look up its current vote while voting is open (ANON-9, decided by the owner on 2026-12-21), but the vote can always still be changed.
 - Admin-defined issue text and choice text, frozen permanently once the issue is first opened.
@@ -26,8 +26,8 @@ Everything marked **[D]** in `REQUIREMENTS.md`. In brief:
 - One non-archived issue at a time.
 - Root admin from `.env` cannot be demoted. Other admins can be promoted and demoted, including self-demotion.
 - Voters can be added until the issue is first closed, never removed once voting has started. A site user cannot be removed while a voter on, or a manager of, a non-archived issue.
-- Close, reopen, archive. Managers may archive their own issue. Archived issues and results are retained.
-- Results are counts only. The ballot list is never published.
+- Close, reopen, reveal results, archive. Nobody sees results before they are revealed, and voting cannot be reopened afterwards. Managers may do all of these for their own issue. Archived issues and results are retained.
+- Results are counts per option, with the numbers of votes counted, eligible voters, and voters added after opening. The ballot list is never published.
 - Non-public results: voters, managers, and admins of that issue only. Public results: anyone, at `/results`, no login. The bare address leads straight to the login.
 - All administrator and manager actions are audited.
 - At archive, the issuance record, the individual ballots, and the signing key are deleted; counts, text, and lists are kept indefinitely, as is the audit log.
@@ -149,7 +149,7 @@ If the host cannot be made reachable from the internet, this method does not wor
 | Item | Detail |
 |---|---|
 | Keycloak client | In realm `lab`: confidential client, standard flow enabled, valid redirect URI `https://vote.techlab.csun.edu/auth/callback`, `email` claim in the ID token, valid post-logout redirect URI `https://vote.techlab.csun.edu/`. Record the client identifier and secret for `.env`. |
-| Keycloak realm | To be checked before a real vote, since identity is the `email` claim alone: users cannot edit their address, neither in the account console nor in the "Review Profile" step of the first broker login; self-registration is off; every local account is accounted for; the `csun` provider's sync mode is "force"; impersonation is restricted. |
+| Keycloak realm | To be checked before a real vote, since identity is the `email` claim alone: users cannot edit their address, neither in the account console nor in the "Review Profile" step of the first broker login; self-registration is off; every local account is accounted for; the `csun` provider's sync mode is "force"; impersonation is restricted; the `csun` provider's "Pass max_age" is on, so that campus login asks for the password again (AUTH-10); test a login right after turning it on, since Keycloak then refuses every login for which campus login does not return `auth_time`; the client has the scope "basic", which supplies `auth_time`. |
 | Container host | To be checked before a real vote: no snapshots, replication, or backups of this container's dataset while an issue is open (`ARCHITECTURE.md` section 2.1). |
 | Go toolchain | Current stable release. |
 | Node.js | Ubuntu package `nodejs`, only for testing the browser code before each installation. |

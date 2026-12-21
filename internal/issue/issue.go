@@ -9,7 +9,8 @@ import (
 	"vote.techlab.csun.edu/votingapp/internal/roles"
 )
 
-// State is a stage in an issue's life: draft → open ⇄ closed → archived.
+// State is a stage in an issue's life: draft → open ⇄ closed → revealed →
+// archived.
 type State string
 
 const (
@@ -17,8 +18,11 @@ const (
 	StateDraft State = "draft"
 	// StateOpen accepts votes.
 	StateOpen State = "open"
-	// StateClosed shows results. The issue can be reopened.
+	// StateClosed accepts no votes. Nothing has been counted yet, so the issue can
+	// be reopened without anyone having seen how the vote stood.
 	StateClosed State = "closed"
+	// StateRevealed shows results. Voting can never be reopened.
+	StateRevealed State = "revealed"
 	// StateArchived keeps the issue and its results. Only deletion can follow.
 	StateArchived State = "archived"
 	// StateDeleted marks an archived issue an administrator deleted. Only its
@@ -32,11 +36,18 @@ func (state State) isFinished() bool {
 	return state == StateArchived || state == StateDeleted
 }
 
+// ShowsResults reports whether the results may be seen in this state, by those who
+// may see the issue's results at all.
+func (state State) ShowsResults() bool {
+	return state == StateRevealed || state == StateArchived
+}
+
 // minimumOptions is the fewest options that make a choice (ISS-14).
 const minimumOptions = 2
 
 // Issue is one question put to a vote. Managers can see everything in it, so it
-// must never hold individual ballots or who has voted, nor counts while it is open.
+// must never hold individual ballots or who has voted, nor counts before they are
+// revealed.
 type Issue struct {
 	// ID is the issue's number, counting from 1 in order of creation.
 	ID   string `json:"id"`
@@ -50,17 +61,20 @@ type Issue struct {
 	// ReferenceTitle names the reference material in the link voters see.
 	ReferenceTitle string `json:"referenceTitle,omitempty"`
 	State          State  `json:"state"`
-	// ClosedBefore becomes true at the first close and stays true. Since results
-	// have then been seen, no voter may be added even after a reopen (ISS-15).
+	// ClosedBefore becomes true at the first close and stays true. From then on no
+	// voter may be added, even after a reopen (ISS-15).
 	ClosedBefore bool `json:"closedBefore"`
 	// Counts are the votes for each option, in the order of Options. They exist only
-	// while the issue is closed or archived.
+	// once the results are revealed.
 	Counts []int `json:"counts,omitempty"`
-	// ResultsPublic lets anyone see the results once the issue is closed.
+	// ResultsPublic lets anyone see the results once they are revealed.
 	ResultsPublic bool `json:"resultsPublic"`
 	// Managers and Voters are normalised addresses in alphabetical order.
 	Managers []string `json:"managers"`
 	Voters   []string `json:"voters"`
+	// VotersAddedAfterOpening counts the voters added while voting was open. It is
+	// shown with the results, so that voters can judge such additions.
+	VotersAddedAfterOpening int `json:"votersAddedAfterOpening,omitempty"`
 }
 
 // MembershipOf returns the roles that this issue's own lists give a person.

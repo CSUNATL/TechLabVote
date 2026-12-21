@@ -29,8 +29,8 @@ func (site *site) showUsers(response http.ResponseWriter, _ *http.Request, visit
 // issueContent is what an issue's page shows.
 type issueContent struct {
 	Issue issue.Issue
-	// Results are the counted votes, and empty while there are none to show.
-	Results []countedOption
+	// Results have no options until they are revealed.
+	Results issueResults
 	SiteURL string
 	// MayDelete offers deletion: to administrators, for archived issues.
 	MayDelete bool
@@ -48,7 +48,7 @@ func (site *site) showIssue(response http.ResponseWriter, request *http.Request,
 	}
 	content := issueContent{
 		Issue:     shown,
-		Results:   countedOptions(shown),
+		Results:   resultsOf(shown),
 		SiteURL:   "https://" + site.PublicHostname + "/",
 		MayDelete: visitor.MayAdministerSite() && shown.State == issue.StateArchived,
 	}
@@ -69,15 +69,29 @@ type countedOption struct {
 	Votes int
 }
 
-// countedOptions returns an issue's results in the original order of the options.
-// It returns nothing if the issue has no counts, as while voting is open.
-func countedOptions(shown issue.Issue) []countedOption {
-	if len(shown.Counts) != len(shown.Options) {
-		return nil
+// issueResults are an issue's results, with the numbers that let voters judge them:
+// how many people could vote, and how many of those were added late (RES-2).
+type issueResults struct {
+	// Options are in their original order.
+	Options                 []countedOption
+	VotesCounted            int
+	EligibleVoters          int
+	VotersAddedAfterOpening int
+}
+
+// resultsOf returns an issue's results, or no options and only zeros unless they
+// are revealed.
+func resultsOf(shown issue.Issue) issueResults {
+	if !shown.State.ShowsResults() || len(shown.Counts) != len(shown.Options) {
+		return issueResults{}
 	}
-	var results []countedOption
+	results := issueResults{
+		EligibleVoters:          len(shown.Voters),
+		VotersAddedAfterOpening: shown.VotersAddedAfterOpening,
+	}
 	for index, text := range shown.Options {
-		results = append(results, countedOption{Text: text, Votes: shown.Counts[index]})
+		results.Options = append(results.Options, countedOption{Text: text, Votes: shown.Counts[index]})
+		results.VotesCounted += shown.Counts[index]
 	}
 	return results
 }

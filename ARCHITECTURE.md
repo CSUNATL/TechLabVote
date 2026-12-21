@@ -14,7 +14,7 @@ The server is split into two surfaces that must never share state about a reques
 |---|---|---|---|
 | Authenticated | `/u/` and `/auth/` | Yes (session cookie) | Login, administration, credential issuance, results |
 | Anonymous | `/anon/` | No | Ballot submission, ballot change |
-| Public | `/results` | No | Results of closed or archived issues tagged `public`, visible without login |
+| Public | `/results` | No | Revealed results of issues tagged `public`, visible without login |
 
 The session cookie is scoped with `Path=/u`, so the browser does not send it to `/anon/`. The anonymous handlers also reject any request that carries a cookie or an `Authorization` header, so a client bug fails loudly instead of silently linking a voter.
 
@@ -36,7 +36,7 @@ The session cookie is scoped with `Path=/u`, so the browser does not send it to 
 
 - **Credential issuance is recorded per voter, and issuance happens at first vote (ANON-13).** The server must remember issuance to refuse a second credential. Because a credential is issued only when a voter submits their first vote, the issuance record is in practice a list of **who voted** (never how). The application never displays it to anyone, administrators included, but a disk holder with the `.env` key can read it. This is the cost of ANON-13; the alternative (issue on first view) hides participation but locks out a voter who loses browser data before voting.
 - **Arithmetic leakage.** Unanimous results and tiny turnouts reveal votes. Accepted (ANON-11).
-- **Reopen differencing.** If results are viewed at close, the issue is reopened, and one vote changes, the difference is visible. The reopen is in the audit log.
+- **Reopen differencing.** Two tallies taken at different times could show how someone voted in between. The application therefore counts only once, when the results are revealed, after which voting cannot be reopened (ISS-19). A holder of the disk and the `.env` key can still count at any time.
 - **Copies taken over time.** Two copies of the data taken at different moments while an issue is open (backups, filesystem snapshots, virtual-machine snapshots) can be compared by anyone who also holds the `.env` key. If they differ by one new issuance entry and one new ballot, that voter is linked to that ballot. Blind signatures protect a single copy of the data, not a sequence of copies. Mitigations (STOR-7, STOR-8): the backup subcommand omits an open issue's issuance record and ballots, and the operator takes no host snapshots while an issue is open. The second is an operating rule the software cannot enforce.
 - **Old versions on the disk.** Every change writes a new version of the issuance or ballot file, and the old version is not erased. The server is a container on ZFS, which never overwrites in place, so old versions can remain until their space is reused, even without snapshots. Someone who recovers them and holds the `.env` key can compare them exactly as in the previous point. `.env` is on the same storage, so the encryption is no obstacle to someone holding the whole disk. Keeping this data only in memory would close the gap but lose the votes at every restart; the owner chose on 2026-12-21 that votes must survive (STOR-10). Mitigations are operational: encrypt the container host's disks with a key not stored on them, limit who can administer that host, take no snapshots while an issue is open, and destroy or wipe retired disks.
 - **File modification time** of the ballot file shows when the most recent ballot arrived, not whose it was.
@@ -48,7 +48,7 @@ These are stated so nobody over-trusts the system.
 
 1. **Served JavaScript.** The server delivers the code that generates and holds the voter's secret. A malicious operator can serve code that leaks it. Mitigations: assets embedded in the binary, strict Content-Security-Policy, no third-party origins, public source from which anyone can rebuild the served files and compare them (section 3.1). This is inherent to any web-delivered cryptography. The version shown on every page (DEP-5) is the program's own statement: it helps people review the code an honest operator runs, but a malicious operator can display any version.
 2. **Timing and address correlation.** Credential issuance (authenticated) and ballot submission (anonymous) come from the same browser, usually the same address and often the same TLS connection, and every ballot follows a page view by the logged-in voter, seconds apart. An operator who captures traffic can correlate them. A random delay before sending was tried and removed at the owner's decision (2026-12-21): voters found it annoying and unexpected, and it helps only when other ballots arrive in the same window. The audited binary keeps no access log and never records addresses, but that is policy, not cryptography. A voter needing protection against this must submit from a different network path (for example Tor Browser, after restoring their ballot access key file there).
-3. **Ballot stuffing.** The server holds the per-issue signing key, so a malicious operator can mint credentials and add ballots. The design guarantees anonymity against the operator, not tally integrity against the operator. A sanity check (ballots ≤ credentials issued ≤ voters) is enforced, but the operator controls all three numbers. If the check ever fails, the issue cannot be closed, and so neither archived nor followed by another. That can only result from tampering or a fault such as a partly restored data directory, so there is deliberately no way around it in the application; the operator must investigate, and then set the data directory aside and hold the vote again.
+3. **Ballot stuffing.** The server holds the per-issue signing key, so a malicious operator can mint credentials and add ballots. The design guarantees anonymity against the operator, not tally integrity against the operator. A sanity check (ballots ≤ credentials issued ≤ voters) is enforced, but the operator controls all three numbers. If the check ever fails, the results cannot be revealed, and so the issue can neither be archived nor followed by another. That can only result from tampering or a fault such as a partly restored data directory, so there is deliberately no way around it in the application; the operator must investigate, and then set the data directory aside and hold the vote again.
 
 ---
 
@@ -134,7 +134,7 @@ Safari deletes what a site has stored after seven days of browser use without a 
 - The voter may set a passphrase on the file (ANON-15). The key is derived with PBKDF2-HMAC-SHA-256 (at least 600,000 iterations, random salt) and the contents encrypted with AES-256-GCM, both through the browser's native WebCrypto. The passphrase never leaves the browser and cannot be recovered if forgotten.
 - **If a voter loses both local storage and the file after voting, their vote stands but they cannot change it.** A replacement credential cannot be issued: issuing a second would allow two ballots.
 - A voter who has not yet voted has no credential, so nothing can be lost; they vote normally from any browser (ANON-13).
-- Remaining edge: the browser fails after the credential is issued but before the ballot is accepted. If local storage survives, pressing submit again resumes (issuance is idempotent). If local storage is also wiped in that interval, the voter is locked out of that issue. The interval is normally a few seconds, but lasts until the voter submits again if the ballot was not accepted. During it, the page in another browser says that a vote was recorded, although only the credential was issued.
+- Remaining edge: the browser fails after the credential is issued but before the ballot is accepted. If local storage survives, pressing submit again resumes (issuance is idempotent). If local storage is also wiped in that interval, the voter is locked out of that issue. The interval is normally a few seconds, but lasts until the voter submits again if the ballot was not accepted. During it, the page in another browser tells the voter to return to the first one.
 
 ---
 
@@ -151,6 +151,7 @@ Safari deletes what a site has stored after seven days of browser use without a 
 - Cookie: `__Secure-session`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/u`. `Lax` is required so the cookie survives the redirect back from Keycloak.
 - Every state-changing authenticated request carries a per-session anti-forgery token.
 - Logout ends this application's session, then the login at Keycloak (AUTH-8). `https://vote.techlab.csun.edu/` must be registered on the client as a valid post-logout redirect URI. Keycloak returns there with `state=logged-out`, which leads to a logged-out page instead of straight back to the login. Whether campus login also ends depends on the realm's `csun` identity provider settings. If the session here has already expired, logging out still leads to Keycloak, without the ID token; Keycloak then asks the person to confirm.
+- A login at Keycloak older than 30 minutes is not accepted (AUTH-10): the login request carries `max_age`, and the token's `auth_time` is checked, since the request passes through the browser. Keycloak then sends the person to campus login (`csun`, an OIDC provider), which may still answer without asking for a password. To prevent that, the provider's setting "Pass max_age" must be on in the realm.
 - The root admin is recognised by comparing the session email with `ROOT_ADMIN_EMAIL` on every authorisation check, so no data-file edit can demote them.
 
 ---
@@ -165,24 +166,24 @@ Safari deletes what a site has stored after seven days of browser use without a 
 | Add voters (`draft`, and `open` until the first close) | Yes | Yes | No | No |
 | Remove voters (`draft` only) | Yes | Yes | No | No |
 | Promote and demote managers of the issue | Yes | Yes | No | No |
-| Open, close, reopen | Yes | Yes | No | No |
+| Open, close, reopen, reveal results | Yes | Yes | No | No |
 | Set the `public` flag | Yes | Yes | No | No |
 | Archive | Yes | Yes | No | No |
 | Delete an archived issue | Yes | No | No | No |
 | Obtain credential, vote | Only if voter | Only if voter | Yes | No |
-| View results when `closed` or `archived` | Yes | Yes | Yes | Only if `public` |
-| View tally or turnout while `open` | No | No | No | No |
+| View results when `revealed` or `archived` | Yes | Yes | Yes | Only if `public` |
+| View tally or turnout earlier | No | No | No | No |
 | Read audit log | All | Own issues | No | No |
 
 Site users and issues each have a lock. Where both are needed, the site user lock is always taken first. This keeps a person from being removed as a site user at the moment they are added as a voter.
 
-State machine: `draft → open ⇄ closed → archived → deleted`. A deleted issue keeps only its number and state, so numbers are never reused; every registry method treats it as absent (ISS-17). At most one issue is outside `archived` at any time (ISS-12); the storage layout stays per-issue so this limit can be lifted later without migration.
+State machine: `draft → open ⇄ closed → revealed → archived → deleted`. A deleted issue keeps only its number and state, so numbers are never reused; every registry method treats it as absent (ISS-17). At most one issue is outside `archived` at any time (ISS-12); the storage layout stays per-issue so this limit can be lifted later without migration.
 
-Public results are served without a session. The handler returns only the issue text, the choice text, and the counts, and only for issues that are `public` and `closed` or `archived`.
+Public results are served without a session. The handler returns only the issue text, the choice text, the counts, and the numbers of eligible voters and of those added after opening, and only for issues that are `public` and `revealed` or `archived`.
 
 Pages, chosen for the fewest clicks for voters (owner's decision, 2026-12-21):
 
-- `/u/`, where every login ends: the voting page if the current issue is open and the visitor is on its voter list, administrators included. It shows only the question and the voting form, never administration. If the voter has obtained their credential but this browser lacks the ballot access key, the options are hidden and the page says "A vote has already been recorded for you. Restore your ballot access key file to see or change your vote." The server knows only that the credential was issued, never whether a ballot followed; the page asks it about the logged-in voter alone. Otherwise administrators are sent to `/u/admin`, and everyone else sees that nothing is open for them, with a link to results.
+- `/u/`, where every login ends: the voting page if the current issue is open and the visitor is on its voter list, administrators included. It shows only the question and the voting form, never administration. If the voter has obtained their credential but this browser lacks the ballot access key, the options are hidden and the page says "You started voting in another browser. Restore your ballot access key file to see or change your vote. If voting was interrupted, submit again from that browser." The server knows only that the credential was issued, never whether a ballot followed; the page asks it about the logged-in voter alone. Otherwise administrators are sent to `/u/admin`, and everyone else sees that nothing is open for them, with a link to results.
 - The menu shows the version, Results, Logout, and the visitor's address (so that people sharing a computer see whose ballot the browser uses); Admin for administrators; Manage for managers of the current issue.
 - `/u/issues/{id}/reference`: the issue's reference material (ISS-18), rendered from Markdown by goldmark, which leaves out raw HTML and dangerous link schemes; for its voters once open, and for those who administer it.
 - `/u/admin`: the current issue with a link to manage it, or the form for a new one; links to site users and the audit log; past issues.
@@ -200,7 +201,7 @@ data/
   audit/audit.jsonl.enc              append-only, hash-chained
   acme/                              certificate and account keys, not encrypted (section 7)
   issues/<issue-id>/                 numbered 1, 2, 3, … in order of creation
-    issue.json.enc                   text, options, state, public flag, managers, voters, and counts unless open
+    issue.json.enc                   text, options, state, public flag, managers, voters, and counts once revealed
     signing-key.json.enc             issue RSA private key; deleted at archive
     issuance.json.enc                voter email → blinded value, blind signature; deleted at archive
     ballots.json.enc                 all ballots for the issue; deleted at archive
@@ -211,7 +212,7 @@ data/
 - **Ballots are one file per issue, not one file per ballot.** Per-ballot files would give each ballot a modification time. The file is rewritten whole on every change with entries sorted by ballot identifier, so file order carries no arrival order.
 - **No identity crosses between `issuance.json.enc` and `ballots.json.enc`.** No field, timestamp, or counter is shared. This is the central invariant; `expectRecordsShareNothing` in `internal/web/browser_test.go` tests it on real records.
 - **Writes.** Temporary file, fsync, rename, fsync directory. Directories `0700`, files `0600`. One mutex serialises all writes in process, plus `flock` on `data/lock` to stop a second instance.
-- **Archive.** Keeps the counts made at the last close, and deletes the signing key, issuance record, and ballots. The deletion is repeated at every program start for all archived and deleted issues, in case it failed. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, and earlier backups keep the files until they expire (14 days).
+- **Archive.** Keeps the counts made when the results were revealed, and deletes the signing key, issuance record, and ballots. The deletion is repeated at every program start for all archived and deleted issues, in case it failed. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, and earlier backups keep the files until they expire (14 days).
 - **Backup** (not built yet; `HANDOFF.md` section 10, step 11a). A subcommand of the binary takes the store lock and writes a consistent copy of `DATA_DIR` to a given destination. It skips `issuance.json.enc` and `ballots.json.enc` of an issue in state `open`, and `acme/`, whose keys are not encrypted. Files are copied still encrypted.
 - **Audit log.** Each record is encrypted separately and holds the hash of the previous record, so alteration, reordering, or removal of a record is detectable, except removal of the newest records or of the whole log. An action is recorded before it is carried out, and is abandoned if recording fails.
 

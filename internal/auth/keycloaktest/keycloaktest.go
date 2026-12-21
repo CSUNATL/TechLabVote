@@ -106,7 +106,7 @@ func (fake *Keycloak) newIDToken() string {
 	claims := map[string]any{
 		"iss": fake.Server.URL, "aud": ClientID, "sub": "1",
 		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(),
-		"nonce": fake.Login.Get("nonce"),
+		"nonce": fake.Login.Get("nonce"), "auth_time": time.Now().Unix(),
 		"email": "Voter@Example.edu", "email_verified": false,
 	}
 	if fake.AlterClaims != nil {

@@ -187,12 +187,16 @@ func TestSessionCookieIsNotSentToAnonymousAddresses(t *testing.T) {
 
 func TestLoginRefusesBadTokens(t *testing.T) {
 	alterations := map[string]func(claims map[string]any){
-		"wrong nonce":     func(claims map[string]any) { claims["nonce"] = "other" },
-		"missing nonce":   func(claims map[string]any) { delete(claims, "nonce") },
-		"wrong audience":  func(claims map[string]any) { claims["aud"] = "other" },
-		"wrong issuer":    func(claims map[string]any) { claims["iss"] = "https://other.example.edu" },
-		"expired":         func(claims map[string]any) { claims["exp"] = time.Now().Add(-time.Hour).Unix() },
-		"missing email":   func(claims map[string]any) { delete(claims, "email") },
+		"wrong nonce":    func(claims map[string]any) { claims["nonce"] = "other" },
+		"missing nonce":  func(claims map[string]any) { delete(claims, "nonce") },
+		"wrong audience": func(claims map[string]any) { claims["aud"] = "other" },
+		"wrong issuer":   func(claims map[string]any) { claims["iss"] = "https://other.example.edu" },
+		"expired":        func(claims map[string]any) { claims["exp"] = time.Now().Add(-time.Hour).Unix() },
+		"missing email":  func(claims map[string]any) { delete(claims, "email") },
+		"old login": func(claims map[string]any) {
+			claims["auth_time"] = time.Now().Add(-maximumLoginAge - 2*time.Minute).Unix()
+		},
+		"no login time":   func(claims map[string]any) { delete(claims, "auth_time") },
 		"malformed email": func(claims map[string]any) { claims["email"] = "not an address" },
 	}
 	for description, alter := range alterations {
@@ -205,6 +209,22 @@ func TestLoginRefusesBadTokens(t *testing.T) {
 			}
 			site.expectLoggedOut(t)
 		})
+	}
+}
+
+// TestLoginAsksForRecentLogin checks that Keycloak is asked to repeat an old login,
+// and that one still within the limit is accepted.
+func TestLoginAsksForRecentLogin(t *testing.T) {
+	site := newTestSite(t)
+	site.keycloak.AlterClaims = func(claims map[string]any) {
+		claims["auth_time"] = time.Now().Add(-maximumLoginAge + time.Minute).Unix()
+	}
+	site.beginLogin(t)
+	if limit := site.keycloak.Login.Get("max_age"); limit != "1800" {
+		t.Errorf("Keycloak was asked for a maximum age of %q seconds", limit)
+	}
+	if response := site.finishLogin(t); response.Header.Get("Location") != HomePath {
+		t.Errorf("status = %s", response.Status)
 	}
 }
 

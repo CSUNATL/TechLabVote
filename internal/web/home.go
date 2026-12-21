@@ -33,7 +33,7 @@ type voteContent struct {
 	// Options are in a new random order each time (ISS-16).
 	Options []votingOption
 	// HasCredential tells whether the voter has obtained their credential, which
-	// happens with their first vote. Without the ballot access key it belongs to, the page
+	// happens when they submit their first vote; whether a ballot followed is unknown. Without the ballot access key it belongs to, the page
 	// then offers only to restore the key file.
 	HasCredential bool
 }
@@ -107,20 +107,20 @@ func (site *site) showAdmin(response http.ResponseWriter, _ *http.Request, visit
 // showMemberResults shows the results a logged-in person may see: public ones,
 // and private ones of issues they vote on or administer (RES-3), newest first.
 func (site *site) showMemberResults(response http.ResponseWriter, _ *http.Request, visitor visitor) {
-	results := site.finishedResults(func(finished issue.Issue) (visible, private bool) {
-		if finished.ResultsPublic {
+	results := site.revealedResults(func(revealed issue.Issue) (visible, private bool) {
+		if revealed.ResultsPublic {
 			return true, false
 		}
-		return visitor.MayViewPrivateResults(finished.MembershipOf(visitor.Email)), true
+		return visitor.MayViewPrivateResults(revealed.MembershipOf(visitor.Email)), true
 	})
 	site.show(response, http.StatusOK, pageResults, pageData{Title: "Results", Visitor: &visitor, Content: results})
 }
 
 // showPublicResults shows issues whose results are public to anyone, without a
-// login, newest first (RES-5). An issue disappears from it while reopened.
+// login, newest first (RES-5).
 func (site *site) showPublicResults(response http.ResponseWriter, _ *http.Request) {
-	results := site.finishedResults(func(finished issue.Issue) (visible, private bool) {
-		return finished.ResultsPublic, false
+	results := site.revealedResults(func(revealed issue.Issue) (visible, private bool) {
+		return revealed.ResultsPublic, false
 	})
 	site.show(response, http.StatusOK, pageResults, pageData{Title: "Public results", Content: results})
 }
@@ -130,21 +130,21 @@ func (site *site) showPublicResults(response http.ResponseWriter, _ *http.Reques
 type shownResult struct {
 	ID      string
 	Text    string
-	Options []countedOption
+	Results issueResults
 	// Private marks results that not everyone may see.
 	Private bool
 }
 
-// finishedResults returns the results of closed and archived issues that the
-// given rule makes visible, newest first.
-func (site *site) finishedResults(rule func(finished issue.Issue) (visible, private bool)) []shownResult {
+// revealedResults returns the results of all issues that have been revealed and
+// that the given rule makes visible, newest first.
+func (site *site) revealedResults(rule func(revealed issue.Issue) (visible, private bool)) []shownResult {
 	var results []shownResult
 	for _, existing := range site.Issues.All() {
-		if existing.State != issue.StateClosed && existing.State != issue.StateArchived {
+		if !existing.State.ShowsResults() {
 			continue
 		}
 		if visible, private := rule(existing); visible {
-			results = append(results, shownResult{existing.ID, existing.Text, countedOptions(existing), private})
+			results = append(results, shownResult{existing.ID, existing.Text, resultsOf(existing), private})
 		}
 	}
 	slices.Reverse(results)

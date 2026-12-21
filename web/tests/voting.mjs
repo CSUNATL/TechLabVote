@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 createRequire(import.meta.url)(process.env.WASM_EXEC);
 const voters = JSON.parse(process.env.VOTERS);
 const issue = "1";
-const wrongVoterText = /already voted/;
+const wrongVoterText = /started voting on this issue in another browser/;
 
 // The browser features that Node lacks.
 let storage = new Map();

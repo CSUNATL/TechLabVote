@@ -4,12 +4,16 @@ import { castVote, exportBallot, findBallot, forgetBallot, importBallot, refresh
 
 const panel = document.getElementById("voting");
 const { issue, voter, token } = panel.dataset;
-// hasCredential tells whether this voter has voted, from this browser or another.
-// It becomes true with the first vote cast on this page.
+// hasCredential tells whether this voter has started to vote, from this browser or
+// another. The server cannot tell whether a ballot followed. It becomes true with
+// the first vote cast on this page.
 let hasCredential = panel.dataset.hasCredential === "true";
 // currentOption is the option the ballot names, or null if there is no vote or it is
 // not known. It is kept only while the page is open.
 let currentOption = null;
+// keyRemovedHere becomes true when the voter removes the ballot access key on this
+// page. The page then need not guess where the voter voted.
+let keyRemovedHere = false;
 const status = document.getElementById("voting-status");
 const voteForm = document.getElementById("vote-form");
 const saveForm = document.getElementById("save-form");
@@ -43,7 +47,10 @@ async function showBallot() {
   keyStatus.textContent = hasBallot ? "Your ballot access key is in this browser." : "There is no ballot access key in this browser.";
   markCurrentVote(hasBallot ? currentOption : null);
   if (mustRestore) {
-    return "A vote has already been recorded for you. Restore your ballot access key file to see or change your vote.";
+    const howToContinue = "Restore your ballot access key file to see or change your vote.";
+    return keyRemovedHere
+      ? howToContinue
+      : `You started voting in another browser. ${howToContinue} If voting was interrupted, submit again from that browser.`;
   }
   if (!hasBallot) {
     return `Choose an option and submit your vote. ${howToChange}`;
@@ -162,6 +169,7 @@ forgetButton.addEventListener("click", () => {
     perform(keyStatus, "Removing…", async () => {
       await forgetBallot(issue, voter);
       currentOption = null;
+      keyRemovedHere = true;
       voteForm.reset();
       return "Your ballot access key was removed from this browser.";
     });

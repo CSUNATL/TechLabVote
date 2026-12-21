@@ -131,37 +131,50 @@ func (registry *Registry) Open(actor, id string) error {
 	})
 }
 
-// Close ends voting and counts the votes, which makes the results visible. If the
-// votes cannot be counted, voting stays open.
+// Close ends voting. The votes are not counted yet, so nobody learns how they stand
+// before deciding between Reopen and Reveal.
 func (registry *Registry) Close(actor, id string) error {
 	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
 		if err := issue.moveState(StateOpen, StateClosed); err != nil {
 			return audit.Event{}, err
 		}
 		issue.ClosedBefore = true
-		var err error
-		if issue.Counts, err = registry.votingData.Count(id, len(issue.Options)); err != nil {
-			return audit.Event{}, fmt.Errorf("count votes: %w", err)
-		}
 		return audit.Event{Action: audit.ActionCloseIssue}, nil
 	})
 }
 
-// Reopen resumes voting on a closed issue, keeping the votes already cast. The
-// counts are removed, as nobody may see a tally while voting is open (ANON-4).
+// Reopen resumes voting on a closed issue, keeping the votes already cast. It is
+// refused once the results are revealed: comparing two tallies could show how
+// someone voted in between (ISS-5).
 func (registry *Registry) Reopen(actor, id string) error {
 	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		// Versions before the reveal step counted at closing.
 		issue.Counts = nil
 		return audit.Event{Action: audit.ActionReopenIssue}, issue.moveState(StateClosed, StateOpen)
 	})
 }
 
-// Archive makes a closed issue permanent, deletes its voting data (STOR-4), and
+// Reveal counts the votes of a closed issue and makes the results visible for good.
+// If the votes cannot be counted, the issue stays closed.
+func (registry *Registry) Reveal(actor, id string) error {
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		if err := issue.moveState(StateClosed, StateRevealed); err != nil {
+			return audit.Event{}, err
+		}
+		var err error
+		if issue.Counts, err = registry.votingData.Count(id, len(issue.Options)); err != nil {
+			return audit.Event{}, fmt.Errorf("count votes: %w", err)
+		}
+		return audit.Event{Action: audit.ActionRevealResults}, nil
+	})
+}
+
+// Archive makes an issue with revealed results permanent, deletes its voting data (STOR-4), and
 // allows a new issue to be created. If only the deletion fails, the issue is
 // archived all the same and the deletion is repeated when the program next starts.
 func (registry *Registry) Archive(actor, id string) error {
 	err := registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
-		return audit.Event{Action: audit.ActionArchiveIssue}, issue.moveState(StateClosed, StateArchived)
+		return audit.Event{Action: audit.ActionArchiveIssue}, issue.moveState(StateRevealed, StateArchived)
 	})
 	if err != nil {
 		return err
@@ -189,7 +202,7 @@ func (registry *Registry) Delete(actor, id string) error {
 }
 
 // SetResultsPublic decides whether anyone, or only the people concerned, may see
-// the results once the issue is closed. It cannot be changed after archiving.
+// the results once they are revealed. It cannot be changed after archiving.
 func (registry *Registry) SetResultsPublic(actor, id string, public bool) error {
 	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
 		if issue.State == StateArchived {
@@ -226,6 +239,9 @@ func (registry *Registry) AddVoters(actor, id string, emailAddresses []string) (
 			return audit.Event{}, nil
 		}
 		slices.Sort(issue.Voters)
+		if issue.State == StateOpen {
+			issue.VotersAddedAfterOpening += len(added)
+		}
 		return audit.Event{Action: audit.ActionAddVoters, Targets: added}, nil
 	})
 	if err != nil {

@@ -112,6 +112,7 @@ func (site *site) memberRoutes() http.Handler {
 	routes.Handle("POST /u/issues/{id}/edit", site.changeIssue(site.editIssue))
 	routes.Handle("POST /u/issues/{id}/open", site.changeIssue(ignoringForm(site.Issues.Open)))
 	routes.Handle("POST /u/issues/{id}/close", site.changeIssue(ignoringForm(site.Issues.Close)))
+	routes.Handle("POST /u/issues/{id}/reveal", site.changeIssue(ignoringForm(site.Issues.Reveal)))
 	routes.Handle("POST /u/issues/{id}/reopen", site.changeIssue(ignoringForm(site.Issues.Reopen)))
 	routes.Handle("POST /u/issues/{id}/archive", site.changeIssue(ignoringForm(site.Issues.Archive)))
 	routes.Handle("GET /u/issues/{id}/reference", site.forMembers(site.showReference))

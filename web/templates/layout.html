@@ -27,9 +27,10 @@
 {{define "counts"}}
 <table>
 <tr><th>Option</th><th>Votes</th></tr>
-{{range .}}<tr><td>{{.Text}}</td><td>{{.Votes}}</td></tr>
+{{range .Options}}<tr><td>{{.Text}}</td><td>{{.Votes}}</td></tr>
 {{else}}<tr><td colspan="2">No votes were counted for this issue.</td></tr>
 {{end}}
 </table>
+<p>Votes counted: {{.VotesCounted}}. Eligible voters: {{.EligibleVoters}}. Voters added after voting opened: {{.VotersAddedAfterOpening}}.</p>
 {{end}}
 {{define "token"}}<input type="hidden" name="anti_forgery_token" value="{{.AntiForgeryToken}}">{{end}}

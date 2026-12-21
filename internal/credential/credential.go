@@ -23,7 +23,7 @@ import (
 var (
 	// ErrAlreadyIssued means that the voter's one credential was issued for another
 	// ballot access key, held in another browser or lost. A second would allow two votes.
-	ErrAlreadyIssued = errors.New("you have already voted on this issue from another browser; restore your ballot access key file here to change your vote")
+	ErrAlreadyIssued = errors.New("you started voting on this issue in another browser; restore your ballot access key file here to see or change your vote, or submit again from that browser if voting was interrupted")
 	// ErrMalformedRequest means that the blinded value cannot be signed.
 	ErrMalformedRequest = errors.New("the blinded ballot access key is malformed")
 	// ErrNoKey means that the issue has no signing key: it was never opened, or it

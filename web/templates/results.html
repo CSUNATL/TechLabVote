@@ -4,7 +4,7 @@
 <h2>Issue {{.ID}}</h2>
 <div class="wording">{{.Text}}</div>
 {{if .Private}}<p class="note">These results are visible only to this issue's voters and managers, and to administrators.</p>{{end}}
-{{template "counts" .Options}}
+{{template "counts" .Results}}
 </section>
 {{else}}
 <p>There are no results to show at present.</p>

@@ -123,8 +123,8 @@ func (site *testSite) issueIn(t *testing.T, state State) (id string) {
 	issue, err := site.Create(root, "Shall we?", yesNo)
 	must(t, err)
 	must(t, site.PromoteManager(root, issue.ID, alice))
-	steps := []func(actor, id string) error{site.Open, site.Close, site.Archive}
-	order := []State{StateDraft, StateOpen, StateClosed, StateArchived}
+	steps := []func(actor, id string) error{site.Open, site.Close, site.Reveal, site.Archive}
+	order := []State{StateDraft, StateOpen, StateClosed, StateRevealed, StateArchived}
 	for _, step := range steps[:slices.Index(order, state)] {
 		must(t, step(alice, issue.ID))
 	}
@@ -157,6 +157,7 @@ func TestIssuesSurviveRestart(t *testing.T) {
 	expected := Issue{
 		ID: "2", Text: "Shall we?", Options: yesNo, State: StateOpen, ResultsPublic: true,
 		Managers: []string{alice}, Voters: []string{bob, carol},
+		VotersAddedAfterOpening: 2,
 	}
 	if issue := site.mustFind(t, id); !reflect.DeepEqual(issue, expected) {
 		t.Errorf("issue = %+v, expected %+v", issue, expected)
@@ -168,15 +169,17 @@ func TestStateTransitions(t *testing.T) {
 	allowed := map[State]map[string]State{
 		StateDraft:    {"open": StateOpen},
 		StateOpen:     {"close": StateClosed},
-		StateClosed:   {"reopen": StateOpen, "archive": StateArchived},
+		StateClosed:   {"reopen": StateOpen, "reveal": StateRevealed},
+		StateRevealed: {"archive": StateArchived},
 		StateArchived: {},
 	}
 	for from, permitted := range allowed {
-		for _, name := range []string{"open", "close", "reopen", "archive"} {
+		for _, name := range []string{"open", "close", "reopen", "reveal", "archive"} {
 			site := newTestSite(t)
 			id := site.issueIn(t, from)
 			transitions := map[string]func(actor, id string) error{
-				"open": site.Open, "close": site.Close, "reopen": site.Reopen, "archive": site.Archive,
+				"open": site.Open, "close": site.Close, "reopen": site.Reopen, "reveal": site.Reveal,
+				"archive": site.Archive,
 			}
 			err := transitions[name](alice, id)
 			expected, isPermitted := permitted[name]
@@ -200,6 +203,7 @@ func TestChangesAllowedInEachState(t *testing.T) {
 		StateDraft:    {true, true, true, true, true},
 		StateOpen:     {false, true, false, true, true},
 		StateClosed:   {false, false, false, true, true},
+		StateRevealed: {false, false, false, true, true},
 		StateArchived: {},
 	}
 	for state, permitted := range expected {
@@ -209,8 +213,8 @@ func TestChangesAllowedInEachState(t *testing.T) {
 		id := issue.ID
 		_, err = site.AddVoters(root, id, []string{bob})
 		must(t, err)
-		steps := []func(actor, id string) error{site.Open, site.Close, site.Archive}
-		for _, step := range steps[:slices.Index([]State{StateDraft, StateOpen, StateClosed, StateArchived}, state)] {
+		steps := []func(actor, id string) error{site.Open, site.Close, site.Reveal, site.Archive}
+		for _, step := range steps[:slices.Index([]State{StateDraft, StateOpen, StateClosed, StateRevealed, StateArchived}, state)] {
 			must(t, step(root, id))
 		}
 
@@ -228,6 +232,24 @@ func TestChangesAllowedInEachState(t *testing.T) {
 	}
 }
 
+func TestVotersAddedAfterOpeningAreCounted(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	expectAdded := func(expected int, emailAddresses ...string) {
+		t.Helper()
+		_, err := site.AddVoters(alice, id, emailAddresses)
+		must(t, err)
+		if added := site.mustFind(t, id).VotersAddedAfterOpening; added != expected {
+			t.Errorf("after adding %v: %d counted, expected %d", emailAddresses, added, expected)
+		}
+	}
+	expectAdded(0, bob)
+	must(t, site.Open(alice, id))
+	expectAdded(1, bob, carol) // Bob was a voter already.
+	expectAdded(1, carol)
+	expectAdded(2, alice)
+}
+
 func TestVotersStayFrozenAfterReopen(t *testing.T) {
 	site := newTestSite(t)
 	id := site.issueIn(t, StateClosed)
@@ -237,7 +259,7 @@ func TestVotersStayFrozenAfterReopen(t *testing.T) {
 }
 
 func TestOnlyOneIssueIsActive(t *testing.T) {
-	for _, state := range []State{StateDraft, StateOpen, StateClosed} {
+	for _, state := range []State{StateDraft, StateOpen, StateClosed, StateRevealed} {
 		site := newTestSite(t)
 		site.issueIn(t, state)
 		_, err := site.Create(root, "Another?", yesNo)
@@ -287,7 +309,7 @@ func TestOnlyAdministratorsAndManagersMakeChanges(t *testing.T) {
 		_, addError := site.AddVoters(actor, id, []string{carol})
 		return map[string]error{
 			"edit": site.Edit(actor, id, "x", yesNo), "open": site.Open(actor, id), "close": site.Close(actor, id),
-			"reopen": site.Reopen(actor, id), "archive": site.Archive(actor, id),
+			"reopen": site.Reopen(actor, id), "reveal": site.Reveal(actor, id), "archive": site.Archive(actor, id),
 			"publish": site.SetResultsPublic(actor, id, true), "add voter": addError,
 			"remove voter": site.RemoveVoter(actor, id, bob), "promote": site.PromoteManager(actor, id, actor),
 			"demote": site.DemoteManager(actor, id, alice),
@@ -353,6 +375,7 @@ func TestVotingDataOfDeletedIssueIsDiscarded(t *testing.T) {
 	id := site.issueIn(t, StateDraft)
 	must(t, site.Open(alice, id))
 	must(t, site.Close(alice, id))
+	must(t, site.Reveal(alice, id))
 	site.voting.failure = errors.New("test failure")
 	if site.Archive(alice, id) == nil {
 		t.Error("the failed deletion was not reported")
@@ -371,7 +394,7 @@ func TestVoterCannotBeRemovedFromSiteUntilArchive(t *testing.T) {
 	id := site.issueIn(t, StateDraft)
 	_, err := site.AddVoters(alice, id, []string{bob})
 	must(t, err)
-	for _, step := range []func(actor, id string) error{site.Open, site.Close, site.Archive} {
+	for _, step := range []func(actor, id string) error{site.Open, site.Close, site.Reveal, site.Archive} {
 		expectError(t, "remove an active voter", site.directory.RemoveUser(root, bob), roles.ErrActiveVoter)
 		must(t, step(alice, id))
 	}
@@ -403,6 +426,7 @@ func TestEveryChangeIsAudited(t *testing.T) {
 	must(t, site.SetResultsPublic(alice, id, true)) // No change, so no entry.
 	must(t, site.SetResultsPublic(alice, id, false))
 	must(t, site.DemoteManager(alice, id, alice))
+	must(t, site.Reveal(root, id))
 	must(t, site.Archive(root, id))
 
 	entries, err := site.log.ForIssue(id)
@@ -424,6 +448,7 @@ func TestEveryChangeIsAudited(t *testing.T) {
 		{Actor: alice, Action: audit.ActionMakeResultsPublic},
 		{Actor: alice, Action: audit.ActionMakeResultsPrivate},
 		{Actor: alice, Action: audit.ActionDemoteIssueManager, Targets: []string{alice}},
+		{Actor: root, Action: audit.ActionRevealResults},
 		{Actor: root, Action: audit.ActionArchiveIssue},
 	}
 	for position := range expected {
@@ -501,6 +526,7 @@ func TestVotingDataFollowsIssue(t *testing.T) {
 	if !site.voting.prepared[id] {
 		t.Error("voting data does not outlast closing, so the issue could not be reopened")
 	}
+	must(t, site.Reveal(alice, id))
 
 	// A deletion that fails is repeated at the next start.
 	site.voting.failure = errors.New("test failure")
@@ -517,14 +543,15 @@ func TestVotingDataFollowsIssue(t *testing.T) {
 
 func TestWhileVotingAdmitsOnlyVotersWhileOpen(t *testing.T) {
 	expected := map[State]error{
-		StateDraft: ErrNotPermitted, StateOpen: nil, StateClosed: ErrWrongState, StateArchived: ErrWrongState,
+		StateDraft: ErrNotPermitted, StateOpen: nil, StateClosed: ErrWrongState,
+		StateRevealed: ErrWrongState, StateArchived: ErrWrongState,
 	}
-	order := []State{StateDraft, StateOpen, StateClosed, StateArchived}
+	order := []State{StateDraft, StateOpen, StateClosed, StateRevealed, StateArchived}
 	site := newTestSite(t)
 	id := site.issueIn(t, StateDraft)
 	_, err := site.AddVoters(alice, id, []string{bob})
 	must(t, err)
-	steps := []func(actor, id string) error{site.Open, site.Close, site.Archive}
+	steps := []func(actor, id string) error{site.Open, site.Close, site.Reveal, site.Archive}
 	for position, state := range order {
 		ran := false
 		expectError(t, string(state), site.WhileVoting(bob, id, func() error { ran = true; return nil }), expected[state])
@@ -541,7 +568,9 @@ func TestWhileVotingAdmitsOnlyVotersWhileOpen(t *testing.T) {
 	expectError(t, "absent issue", site.WhileVoting(bob, "9", func() error { return nil }), ErrNotPermitted)
 }
 
-func TestCountsExistOnlyWhileVotingIsClosed(t *testing.T) {
+// TestCountsExistOnlyOnceRevealed checks that no tally exists while the vote could
+// still change, as two tallies could show how someone voted in between.
+func TestCountsExistOnlyOnceRevealed(t *testing.T) {
 	site := newTestSite(t)
 	id := site.issueIn(t, StateOpen)
 	expectCounts := func(moment string, expected ...int) {
@@ -551,22 +580,24 @@ func TestCountsExistOnlyWhileVotingIsClosed(t *testing.T) {
 		}
 	}
 	expectCounts("open")
-	site.voting.failure = errors.New("test failure")
-	if site.Close(alice, id) == nil || site.mustFind(t, id).State != StateOpen {
-		t.Error("the issue was closed although the votes could not be counted")
-	}
-	site.voting.failure = nil
 	must(t, site.Close(alice, id))
-	expectCounts("closed", 0, 1)
+	expectCounts("closed")
 	must(t, site.Reopen(alice, id))
 	expectCounts("reopened")
 	must(t, site.Close(alice, id))
+	site.voting.failure = errors.New("test failure")
+	if site.Reveal(alice, id) == nil || site.mustFind(t, id).State != StateClosed {
+		t.Error("the results were revealed although the votes could not be counted")
+	}
+	site.voting.failure = nil
+	must(t, site.Reveal(alice, id))
+	expectCounts("revealed", 0, 1)
 	must(t, site.Archive(alice, id))
 	expectCounts("archived", 0, 1)
 }
 
 func TestWhileOpenAdmitsOnlyOpenIssues(t *testing.T) {
-	for _, state := range []State{StateDraft, StateOpen, StateClosed, StateArchived} {
+	for _, state := range []State{StateDraft, StateOpen, StateClosed, StateRevealed, StateArchived} {
 		site := newTestSite(t)
 		id := site.issueIn(t, state)
 		ran := false
@@ -579,9 +610,9 @@ func TestWhileOpenAdmitsOnlyOpenIssues(t *testing.T) {
 
 func TestOnlyAdministratorsDeleteArchivedIssues(t *testing.T) {
 	site := newTestSite(t)
-	id := site.issueIn(t, StateClosed)
+	id := site.issueIn(t, StateRevealed)
 	if err := site.Delete(root, id); !errors.Is(err, ErrWrongState) {
-		t.Errorf("deleting a closed issue: %v", err)
+		t.Errorf("deleting an issue that is not archived: %v", err)
 	}
 	must(t, site.Archive(alice, id))
 	if err := site.Delete(alice, id); !errors.Is(err, ErrNotPermitted) {

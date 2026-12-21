@@ -71,15 +71,17 @@ func TestBrowserCode(t *testing.T) {
 	// No tally may be visible before closing.
 	expectLacks(t, admin.get("/u/issues/1"), "<h2>Results</h2>", "<td>Yes</td>")
 	admin.mustPost("/u/issues/1/close", nil)
-	expected := []string{"<td>Yes</td><td>1</td>", "<td>No</td><td>1</td>"}
+	expectLacks(t, admin.get("/u/issues/1"), "<td>Yes</td>")
+	admin.mustPost("/u/issues/1/reopen", nil)
+	expectLacks(t, admin.get("/u/issues/1"), "<td>Yes</td>")
+	admin.mustPost("/u/issues/1/close", nil)
+	admin.mustPost("/u/issues/1/reveal", nil)
+	expected := []string{"<td>Yes</td><td>1</td>", "<td>No</td><td>1</td>", "Votes counted: 2. Eligible voters: 2."}
 	expectContains(t, admin.get("/u/issues/1"), expected...)
 	expectContains(t, site.logIn(t, bob).get(memberResultsPath), expected...)
 	expectLacks(t, site.newBrowser(t).get("/results"), "paint")
 	admin.mustPost("/u/issues/1/make-public", nil)
 	expectContains(t, site.newBrowser(t).get("/results"), expected...)
-	admin.mustPost("/u/issues/1/reopen", nil)
-	expectLacks(t, admin.get("/u/issues/1"), "<td>Yes</td>")
-	admin.mustPost("/u/issues/1/close", nil)
 	admin.mustPost("/u/issues/1/archive", nil)
 	expectContains(t, site.newBrowser(t).get("/results"), expected...)
 

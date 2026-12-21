@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 
@@ -20,6 +21,16 @@ import (
 // keycloakTimeout limits each request to Keycloak, so that an outage there cannot
 // hold requests here open indefinitely.
 const keycloakTimeout = 10 * time.Second
+
+const (
+	// maximumLoginAge is how long ago a person may have given their password to
+	// Keycloak. Without a limit, a login left alive on a shared computer would let
+	// the next person in after the session here has expired (AUTH-10).
+	maximumLoginAge = sessionIdleLimit
+	// loginAgeTolerance allows for the way back from Keycloak and for clocks that
+	// differ slightly.
+	loginAgeTolerance = time.Minute
+)
 
 // keycloakClient performs the server's side of the OIDC login. It contacts
 // Keycloak when first needed rather than at startup, so this service can start,
@@ -43,7 +54,8 @@ func newKeycloakClient(settings config.OIDCConfig, callbackURL string) *keycloak
 	}
 }
 
-// loginURL returns the Keycloak address at which the given attempt begins.
+// loginURL returns the Keycloak address at which the given attempt begins. It asks
+// Keycloak to repeat a login that is older than maximumLoginAge.
 func (client *keycloakClient) loginURL(attempt loginAttempt) (string, error) {
 	provider, err := client.discover()
 	if err != nil {
@@ -51,6 +63,7 @@ func (client *keycloakClient) loginURL(attempt loginAttempt) (string, error) {
 	}
 	return client.oauthConfig(provider).AuthCodeURL(attempt.State,
 		oidc.Nonce(attempt.Nonce),
+		oauth2.SetAuthURLParam("max_age", strconv.Itoa(int(maximumLoginAge.Seconds()))),
 		oauth2.S256ChallengeOption(attempt.CodeVerifier)), nil
 }
 
@@ -64,7 +77,7 @@ type identity struct {
 
 // identify exchanges the code from the callback for an ID token and returns the
 // person it names. It fails unless the token is genuine, meant for this
-// application, unexpired, and issued for this attempt.
+// application, unexpired, and issued for this attempt, and the login is recent.
 func (client *keycloakClient) identify(ctx context.Context, attempt loginAttempt, code string) (identity, error) {
 	provider, err := client.discover()
 	if err != nil {
@@ -89,6 +102,9 @@ func (client *keycloakClient) identify(ctx context.Context, attempt loginAttempt
 	}
 	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(attempt.Nonce)) != 1 {
 		return identity{}, errors.New("ID token belongs to a different login")
+	}
+	if err := checkLoginAge(idToken, time.Now()); err != nil {
+		return identity{}, err
 	}
 	emailAddress, err := emailFromToken(idToken)
 	if err != nil {
@@ -129,6 +145,26 @@ func (client *keycloakClient) logoutURL(idToken, returnURL string) (string, erro
 		parameters.Set("client_id", client.settings.ClientID)
 	}
 	return endpoints.EndSession + "?" + parameters.Encode(), nil
+}
+
+// checkLoginAge returns an error unless the token says that the person logged in at
+// Keycloak recently. The request for this passes through the browser, where someone
+// could remove it, so the answer must be checked too.
+func checkLoginAge(idToken *oidc.IDToken, now time.Time) error {
+	var claims struct {
+		// LoggedInAt is in seconds since 1970.
+		LoggedInAt int64 `json:"auth_time"`
+	}
+	if err := idToken.Claims(&claims); err != nil {
+		return fmt.Errorf("read ID token claims: %w", err)
+	}
+	if claims.LoggedInAt == 0 {
+		return errors.New(`ID token has no auth_time claim; the client needs the scope "basic" in Keycloak`)
+	}
+	if now.Sub(time.Unix(claims.LoggedInAt, 0)) > maximumLoginAge+loginAgeTolerance {
+		return errors.New("the login at Keycloak is too old")
+	}
+	return nil
 }
 
 // emailFromToken returns the normalised "email" claim. The "email_verified" claim

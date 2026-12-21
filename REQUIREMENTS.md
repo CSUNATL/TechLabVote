@@ -23,6 +23,7 @@ Markers:
 | AUTH-7 [D] | The root admin is always a site user and administrator by configuration; their user record is created at first login. They are a voter only where listed. |
 | AUTH-8 [D] | Logging out also ends the person's login at Keycloak, so that the next user of a shared computer cannot log in as them. |
 | AUTH-9 [D] | Anyone not logged in who visits the site's bare address is sent straight to the login. Only `/results`, the logged-out page, and error pages are shown without a login. |
+| AUTH-10 [D] | A login needs a login at Keycloak that is less than 30 minutes old; Keycloak is asked to repeat an older one. Otherwise a login left alive on a shared computer would let the next person in without a password. Decided by the owner on 2026-12-21, after the security review. |
 | AUTH-6 [D] | An SSO-authenticated person who is not entitled to an issue sees an access-denied page containing no issue details. |
 
 ## 2. Roles
@@ -55,9 +56,10 @@ All roles are subsets of the site user list.
 |---|---|
 | ISS-1 [D] | An issue has administrator-defined text and administrator-defined options. Option text is free-form, not limited to yes/no, so negatively worded issues (for example votes of no confidence) can be made unambiguous. |
 | ISS-2 [D] | Each issue has its own voter list, its own manager list, and its own results. |
-| ISS-3 [D] | Issue states: `draft`, `open`, `closed`, `archived`. |
+| ISS-3 [D] | Issue states: `draft`, `open`, `closed`, `revealed`, `archived`. |
 | ISS-4 [D] | Administrators and the issue's managers open and close voting. |
-| ISS-5 [D] | A closed issue can be reopened. |
+| ISS-5 [D] | A closed issue can be reopened, but only until its results are revealed (ISS-19). |
+| ISS-19 [D] | Closing ends voting but shows results to nobody, managers and administrators included. Administrators and the issue's managers reveal the results in a separate step, which cannot be undone and rules out reopening. An issue can be archived only after that. Otherwise a manager could close, read the counts, reopen, and learn from the next counts how someone voted in between. Decided by the owner on 2026-12-21, after the security review. |
 | ISS-6 [D] | Issue text and option text are locked while voting is open. |
 | ISS-7 [D] | Issue text and option text are locked permanently once the issue is first opened, because ballots already cast refer to that wording. |
 | ISS-8 [D] | Voters are added by supplying a list of email addresses; each must already be a site user. |
@@ -69,7 +71,7 @@ All roles are subsets of the site user list.
 | ISS-18 [D] | An issue may have reference material: a Markdown file of up to 256 KiB with a title, attached, replaced, or removed by the issue's managers and administrators while it is a draft, and fixed once voting opens. Voters see a link "Reference Material: title" below the options, leading to the rendered file with "Back to vote". Raw HTML and dangerous links in the file are not rendered. Decided by the owner on 2026-12-21. |
 | ISS-17 [D] | An administrator can delete an archived issue. Its text, choices, counts, `public` flag, voter list, and manager list are erased; only its number is kept, so that numbers are never reused. Audit log entries about it are kept, as the log cannot be altered, and the deletion is recorded. Decided by the owner on 2026-12-21. |
 | ISS-16 [D] | Voters see the options in a random order, different at each view and without numbers, so that no option gains from its place in the list. Ballots refer to an option by its original position. Results and management pages use the original order. |
-| ISS-15 [D] | Voters cannot be added once the issue has been closed for the first time, even after a reopen. Closing shows the results, so the change in counts after a reopen could reveal how a late voter voted. |
+| ISS-15 [D] | Voters cannot be added once the issue has been closed for the first time, even after a reopen. Decided when closing still showed the results, so that the change in counts after a reopen could reveal how a late voter voted; kept although ISS-19 now prevents that too. |
 | ISS-14 [D] | A voter picks exactly one of the issue's choices ("options"). An issue has at least two choices. |
 
 ## 5. Voting and anonymity
@@ -79,7 +81,7 @@ All roles are subsets of the site user list.
 | ANON-1 [D] | Nobody can link a ballot to a voter: not other users, not managers, not administrators, not the server operator, and not someone holding a copy of the disk and the `.env` keys. Known exception, accepted with STOR-10: a disk holder who recovers old file versions (`ARCHITECTURE.md` section 2.1). |
 | ANON-2 [D] | Unlinkability is achieved cryptographically with blind signatures, not by policy. Client-side JavaScript is accepted as the cost. |
 | ANON-3 [D] | Administrators and managers cannot see who has voted. They are as blind as any other user. |
-| ANON-4 [D] | While an issue is open, no tally and no turnout count is shown to anyone. |
+| ANON-4 [D] | Until an issue's results are revealed, no tally and no turnout count is shown to anyone. |
 | ANON-5 [D] | A voter can change their vote while the issue is open. |
 | ANON-6 [D] | The secret that links a voter to their ballot is held only in the voter's browser. The server never receives it. |
 | ANON-7 [D] | The secret is held in browser local storage, not in a cookie. A cookie is sent to the server on every request, including authenticated ones, which would link identity to ballot. |
@@ -96,11 +98,11 @@ All roles are subsets of the site user list.
 
 | ID | Requirement |
 |---|---|
-| RES-1 [D] | When an issue is closed, logged-in users entitled to it see a report of the results. |
-| RES-2 [D] | The report shows the count per option only. No percentages, no pass/fail threshold. |
+| RES-1 [D] | When an issue's results are revealed, logged-in users entitled to it see a report of the results. |
+| RES-2 [D] | The report shows the count per option, the number of votes counted, the number of eligible voters, and how many of those were added after voting opened. No percentages, no pass/fail threshold. The last three numbers were added by the owner on 2026-12-21, after the security review, so that voters can judge the result. |
 | RES-3 [D] | If an issue is not tagged `public`, only its voters, its managers, and administrators can see its results. |
 | RES-4 [D] | An issue's results can be tagged `public`. |
-| RES-5 [D] | Results of a public issue, once closed or archived, are visible to anyone at `/results`, with no login. |
+| RES-5 [D] | Results of a public issue, once revealed, are visible to anyone at `/results`, with no login. |
 
 ## 7. Storage
 
