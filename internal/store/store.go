@@ -1,4 +1,5 @@
-// Package store keeps the application's data as encrypted JSON files.
+// Package store keeps the application's data as encrypted files: JSON values that
+// are replaced whole, and logs that only grow.
 //
 // A completed write survives a crash or power loss, and an interrupted write
 // leaves the previous version intact, so voting can resume after a restart.
@@ -27,6 +28,10 @@ const (
 	lockFileName = "lock"
 	// encryptedSuffix is added to every logical name to form its file name.
 	encryptedSuffix = ".enc"
+	// valueExtension ends the name of a value that is replaced whole.
+	valueExtension = ".json"
+	// logExtension ends the name of an append-only log.
+	logExtension = ".jsonl"
 	// temporarySuffix marks a file that is still being written.
 	temporarySuffix = ".tmp"
 
@@ -41,8 +46,9 @@ var ErrNotFound = errors.New("not found in store")
 
 // namePattern matches logical names such as "issues/1f3a/issue.json". Every part
 // starts with a letter or digit, which excludes "..", hidden files, and absolute
-// paths; the ".json" ending keeps names apart from the lock and temporary files.
-var namePattern = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_-]*/)*[A-Za-z0-9][A-Za-z0-9_-]*\.json$`)
+// paths; the ending keeps names apart from the lock and temporary files, and
+// values (.json) apart from logs (.jsonl).
+var namePattern = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_-]*/)*[A-Za-z0-9][A-Za-z0-9_-]*(\.jsonl?)$`)
 
 // Store is an open data directory. Its methods may be called concurrently. A
 // caller that reads a value, changes it, and writes it back must do its own
@@ -54,7 +60,7 @@ type Store struct {
 	cipher fileCipher
 	// lockFile holds the single-instance lock for as long as it stays open.
 	lockFile *os.File
-	// changing serialises writes and deletions, which share temporary names.
+	// changing serialises writes, appends, and deletions.
 	changing sync.Mutex
 }
 
@@ -91,7 +97,7 @@ func (store *Store) Close() error {
 // returns nil the value is on disk. If it returns an error, either the old or
 // the new value is stored, never a mixture.
 func (store *Store) WriteJSON(name string, value any) error {
-	if err := validateName(name); err != nil {
+	if err := validateName(name, valueExtension); err != nil {
 		return err
 	}
 	plaintext, err := json.Marshal(value)
@@ -111,7 +117,7 @@ func (store *Store) WriteJSON(name string, value any) error {
 // returns ErrNotFound if there is none. Fields unknown to destination are an
 // error: an older program would otherwise drop them at its next write.
 func (store *Store) ReadJSON(name string, destination any) error {
-	if err := validateName(name); err != nil {
+	if err := validateName(name, valueExtension); err != nil {
 		return err
 	}
 
@@ -140,7 +146,7 @@ func (store *Store) ReadJSON(name string, destination any) error {
 // so that an archive interrupted by a crash can simply be repeated. The old
 // contents may still be recoverable from the disk.
 func (store *Store) Delete(name string) error {
-	if err := validateName(name); err != nil {
+	if err := validateName(name, valueExtension); err != nil {
 		return err
 	}
 
@@ -162,9 +168,10 @@ func (store *Store) Delete(name string) error {
 	return nil
 }
 
-// validateName rejects names that are not simple relative paths ending in .json.
-func validateName(name string) error {
-	if !namePattern.MatchString(name) {
+// validateName rejects names that are not simple relative paths with the given
+// extension.
+func validateName(name, extension string) error {
+	if !namePattern.MatchString(name) || path.Ext(name) != extension {
 		return fmt.Errorf("invalid store name %q", name)
 	}
 	return nil

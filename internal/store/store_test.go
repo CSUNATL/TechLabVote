@@ -222,7 +222,7 @@ func TestDeleteRemovesValueAndLeftovers(t *testing.T) {
 func TestInvalidNamesAreRefused(t *testing.T) {
 	store := openStore(t, newDataDirectory(t), testKey(1))
 	for _, name := range []string{"", "lock", ".json", "../x.json", "a/../x.json", "/x.json", "a//x.json",
-		"./x.json", "x.json.enc", "x.json/", "a b.json", "x.json\n"} {
+		"./x.json", "x.json.enc", "x.jsonl", "x.json/", "a b.json", "x.json\n"} {
 		if err := store.WriteJSON(name, record{}); err == nil {
 			t.Errorf("WriteJSON accepted %q", name)
 		}

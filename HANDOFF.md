@@ -5,7 +5,7 @@ Written 2026-12-21. Purpose: carry this project to `vote.techlab.csun.edu`, wher
 ## 1. Status
 
 - Building was authorised by the owner on 2026-12-21, starting with step 1 of section 10.
-- Built: `internal/config` (step 1) and `internal/store` (step 2). Nothing else exists yet.
+- Built: `internal/config` (step 1), `internal/store` (step 2), and `internal/audit` (step 3). Nothing else exists yet.
 - Specification: `REQUIREMENTS.md` (what), `ARCHITECTURE.md` (how), and this file.
 - The directory is a git repository. Go 1.27.5 is installed in `/usr/local/go`.
 - Assistant session memory does not move with the directory. These files are the complete record.

@@ -186,7 +186,7 @@ data/
 - **Writes.** Temporary file, fsync, rename, fsync directory. Directories `0700`, files `0600`. One mutex serialises all writes in process, plus `flock` on `data/lock` to stop a second instance.
 - **Archive.** Writes the final `results.json.enc`, then deletes the signing key, issuance record, and ballots. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, and earlier backups keep the files until they expire (14 days).
 - **Backup.** A subcommand of the binary takes the store lock and writes a consistent copy of `DATA_DIR` to a given destination. It skips `issuance.json.enc` and `ballots.json.enc` of an issue in state `open`. Files are copied still encrypted.
-- **Audit log.** Each record holds the hash of the previous record, so removal or alteration of a record is detectable.
+- **Audit log.** Each record is encrypted separately and holds the hash of the previous record, so alteration, reordering, or removal of a record is detectable, except removal of the newest records or of the whole log. An action is recorded before it is carried out, and is abandoned if recording fails.
 
 ---
 
