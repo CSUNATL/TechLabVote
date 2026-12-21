@@ -201,7 +201,7 @@ data/
 - Certificate from Let's Encrypt via `golang.org/x/crypto/acme/autocert`. The binary requests, installs, and renews it; no manual certificate handling. Certificate files named in `.env` remain as a fallback. Operator steps are in `HANDOFF.md` section 8.
 - The ACME account key and certificate private key are cached in `DATA_DIR/acme/` (`0700`).
 - Binding 443 and 80 without root: systemd `AmbientCapabilities=CAP_NET_BIND_SERVICE`, service runs as a dedicated unprivileged user.
-- Headers: `Strict-Transport-Security`, `Content-Security-Policy` (`default-src 'self'`; `script-src 'self' 'wasm-unsafe-eval'`, which the WebAssembly module requires; no inline script), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, `form-action` limited to this site and the Keycloak host (logging out is a form that redirects there), `Cache-Control: no-store` on all dynamic responses.
+- Headers: `Strict-Transport-Security`, `Content-Security-Policy` (`default-src 'self'`; `script-src 'self' 'wasm-unsafe-eval'`, which the WebAssembly module requires; no inline script), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, `form-action 'self'` (logging out leaves by a page refresh, since a redirect after a form would be subject to this rule), `Cache-Control: no-store` on all dynamic responses.
 - Static assets are embedded with `go:embed`; nothing is loaded from another origin.
 - **No access log.** Application logs carry no client address and no entry for `/anon/` requests beyond aggregate error counts.
 - Rate limiting on `/anon/` is held in memory only and never written out. An invalid credential is rejected before any disk access.
@@ -242,6 +242,7 @@ internal/credential/  blind-signature issuance
 internal/ballot/      ballot verification, storage, tally
 internal/audit/       hash-chained audit log
 internal/backup/      consistent copy of the data directory, omitting open-issue ballot data
+internal/serving/     HTTPS and HTTP listeners, certificates
 internal/web/         HTTP handlers, split into authenticated and anonymous
 cmd/blindwasm/        WebAssembly wrapper around the blind-signature library (browser build)
 web/                  templates, CSS, JavaScript, compiled WebAssembly module (embedded)

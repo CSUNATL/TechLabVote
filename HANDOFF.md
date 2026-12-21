@@ -5,7 +5,7 @@ Written 2026-12-21. Purpose: carry this project to `vote.techlab.csun.edu`, wher
 ## 1. Status
 
 - Building was authorised by the owner on 2026-12-21, starting with step 1 of section 10.
-- Built: `internal/config` (step 1), `internal/store` (step 2), `internal/audit` (step 3), `internal/auth` with `internal/email` (step 4), `internal/roles` (step 5), and `internal/issue` (step 6). Opening an issue does not yet create a signing key, closing does not yet count, and archiving does not yet delete ballot data; steps 7, 9, and 10 add these. There is no web server or program entry point yet, so a complete login against the real realm has not been tried.
+- Built: `internal/config` (step 1), `internal/store` (step 2), `internal/audit` (step 3), `internal/auth` with `internal/email` (step 4), `internal/roles` (step 5), and `internal/issue` (step 6). Opening an issue does not yet create a signing key, closing does not yet count, and archiving does not yet delete ballot data; steps 7, 9, and 10 add these. The owner asked on 2026-12-21 for a site to try before voting is built, so the pages for login, users, issues, and the audit log (`internal/web`, `web/`), HTTPS (`internal/serving`), and the systemd service came next. Install or update with `deploy/install.sh`. Data entered before voting is finished is test data, to be wiped before real use.
 - Specification: `REQUIREMENTS.md` (what), `ARCHITECTURE.md` (how), and this file.
 - The directory is a git repository. Go 1.27.5 is installed in `/usr/local/go`.
 - Assistant session memory does not move with the directory. These files are the complete record.
