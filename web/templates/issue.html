@@ -1,0 +1,107 @@
+{{define "content"}}
+{{$visitor := .Visitor}}
+{{$issue := .Content.Issue}}
+{{$address := printf "/u/issues/%s" $issue.ID}}
+<p><span class="state">{{$issue.State}}</span> {{if $issue.ResultsPublic}}<span class="state">public results</span>{{end}}</p>
+<div class="wording">{{$issue.Text}}</div>
+<ol>{{range $issue.Options}}<li>{{.}}</li>{{end}}</ol>
+<p class="note">Voting and results are not available yet in this version.</p>
+
+{{if .Content.MayAdminister}}
+<p><a href="{{$address}}/audit">Audit log of this issue</a></p>
+
+{{if eq $issue.State "draft"}}
+<section>
+<h2>Edit the wording</h2>
+<form method="post" action="{{$address}}/edit">
+{{template "token" $visitor}}
+<label for="text">Text</label>
+<textarea id="text" name="text" rows="4" required>{{$issue.Text}}</textarea>
+<label for="options">Options, one per line</label>
+<textarea id="options" name="options" rows="5">{{range $issue.Options}}{{.}}
+{{end}}</textarea>
+<button>Save</button>
+</form>
+</section>
+{{end}}
+
+{{if ne $issue.State "archived"}}
+<section>
+<h2>Voting</h2>
+{{if eq $issue.State "draft"}}
+<form method="post" action="{{$address}}/open">
+{{template "token" $visitor}}
+<label class="inline"><input type="checkbox" required> I understand that the wording can never be changed after opening, and voters can no longer be removed.</label>
+<button>Open voting</button>
+</form>
+{{else if eq $issue.State "open"}}
+<form method="post" action="{{$address}}/close">
+{{template "token" $visitor}}
+<label class="inline"><input type="checkbox" required> I understand that no voter can be added after closing, even if voting is reopened.</label>
+<button>Close voting</button>
+</form>
+{{else}}
+<form method="post" action="{{$address}}/reopen">{{template "token" $visitor}}<button>Reopen voting</button></form>
+<form method="post" action="{{$address}}/archive">
+{{template "token" $visitor}}
+<label class="inline"><input type="checkbox" required> I understand that an archived issue can never be changed or reopened.</label>
+<button>Archive</button>
+</form>
+{{end}}
+</section>
+
+<section>
+<h2>Who sees the results</h2>
+{{if $issue.ResultsPublic}}
+<p>Anyone visiting the site, once voting is closed.</p>
+<form method="post" action="{{$address}}/make-private">{{template "token" $visitor}}<button>Limit to voters, managers, and administrators</button></form>
+{{else}}
+<p>Only this issue's voters and managers, and administrators, once voting is closed.</p>
+<form method="post" action="{{$address}}/make-public">{{template "token" $visitor}}<button>Make public</button></form>
+{{end}}
+</section>
+{{end}}
+
+<section>
+<h2>Voters ({{len $issue.Voters}})</h2>
+{{if $issue.AcceptsNewVoters}}
+<form method="post" action="{{$address}}/voters/add">
+{{template "token" $visitor}}
+<label for="emails">Add voters: email addresses of site users</label>
+<textarea id="emails" name="emails" rows="3" required></textarea>
+<button>Add voters</button>
+</form>
+{{end}}
+{{if $issue.Voters}}
+{{if eq $issue.State "draft"}}
+<table>
+{{range $issue.Voters}}
+<tr><td>{{.}}</td><td><form method="post" action="{{$address}}/voters/remove">{{template "token" $visitor}}<input type="hidden" name="email" value="{{.}}"><button>Remove</button></form></td></tr>
+{{end}}
+</table>
+{{end}}
+<label for="announce">For your announcement: this site is {{.Content.SiteURL}}</label>
+<textarea id="announce" rows="3" readonly>{{range $issue.Voters}}{{.}}
+{{end}}</textarea>
+{{end}}
+</section>
+
+<section>
+<h2>Managers ({{len $issue.Managers}})</h2>
+{{$archived := eq $issue.State "archived"}}
+<table>
+{{range $issue.Managers}}
+<tr><td>{{.}}</td><td>{{if not $archived}}<form method="post" action="{{$address}}/managers/demote">{{template "token" $visitor}}<input type="hidden" name="email" value="{{.}}"><button>Demote</button></form>{{end}}</td></tr>
+{{end}}
+</table>
+{{if not $archived}}
+<form method="post" action="{{$address}}/managers/promote">
+{{template "token" $visitor}}
+<label for="manager">Make a site user a manager</label>
+<input type="email" id="manager" name="email" required>
+<button>Make manager</button>
+</form>
+{{end}}
+</section>
+{{end}}
+{{end}}

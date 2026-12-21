@@ -44,6 +44,10 @@ const (
 // ErrNotFound is returned by ReadJSON when nothing is stored under a name.
 var ErrNotFound = errors.New("not found in store")
 
+// ErrUnavailable is wrapped by every failure to read or write the disk. It tells
+// such failures, which concern the operator, from refusals that concern the user.
+var ErrUnavailable = errors.New("storage failure")
+
 // namePattern matches logical names such as "issues/1f3a/issue.json". Every part
 // starts with a letter or digit, which excludes "..", hidden files, and absolute
 // paths; the ending keeps names apart from the lock and temporary files, and
@@ -108,7 +112,7 @@ func (store *Store) WriteJSON(name string, value any) error {
 	store.changing.Lock()
 	defer store.changing.Unlock()
 	if err := replaceFile(store.root, name+encryptedSuffix, store.cipher.encrypt(name, plaintext)); err != nil {
-		return fmt.Errorf("write %s: %w", name, err)
+		return fmt.Errorf("%w: write %s: %w", ErrUnavailable, name, err)
 	}
 	return nil
 }
@@ -126,12 +130,12 @@ func (store *Store) ReadJSON(name string, destination any) error {
 		return fmt.Errorf("%s: %w", name, ErrNotFound)
 	}
 	if err != nil {
-		return fmt.Errorf("read %s: %w", name, err)
+		return fmt.Errorf("%w: read %s: %w", ErrUnavailable, name, err)
 	}
 
 	plaintext, err := store.cipher.decrypt(name, ciphertext)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", name, err)
+		return fmt.Errorf("%w: read %s: %w", ErrUnavailable, name, err)
 	}
 
 	decoder := json.NewDecoder(bytes.NewReader(plaintext))
@@ -157,13 +161,13 @@ func (store *Store) Delete(name string) error {
 	// An interrupted write may have left a temporary copy of the same data.
 	for _, target := range []string{fileName + temporarySuffix, fileName} {
 		if err := store.root.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("delete %s: %w", name, err)
+			return fmt.Errorf("%w: delete %s: %w", ErrUnavailable, name, err)
 		}
 	}
 
 	err := syncDirectoryAndParents(store.root, path.Dir(fileName))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("delete %s: %w", name, err)
+		return fmt.Errorf("%w: delete %s: %w", ErrUnavailable, name, err)
 	}
 	return nil
 }

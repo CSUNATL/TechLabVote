@@ -54,8 +54,8 @@ func (issue Issue) MembershipOf(emailAddress string) roles.Membership {
 	}
 }
 
-// acceptsNewVoters reports whether voters may still be added (ISS-9, ISS-15).
-func (issue Issue) acceptsNewVoters() bool {
+// AcceptsNewVoters reports whether voters may still be added (ISS-9, ISS-15).
+func (issue Issue) AcceptsNewVoters() bool {
 	return issue.State == StateDraft || (issue.State == StateOpen && !issue.ClosedBefore)
 }
 

@@ -194,7 +194,7 @@ func (issue *Issue) moveState(from, to State) error {
 
 // checkVotersMayBeAdded distinguishes the two reasons for refusing new voters.
 func (issue Issue) checkVotersMayBeAdded() error {
-	if issue.acceptsNewVoters() {
+	if issue.AcceptsNewVoters() {
 		return nil
 	}
 	if issue.State == StateArchived {

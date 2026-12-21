@@ -27,7 +27,7 @@ func (store *Store) AppendRecord(name string, record []byte) error {
 	store.changing.Lock()
 	defer store.changing.Unlock()
 	if err := appendLine(store.root, name+encryptedSuffix, line); err != nil {
-		return fmt.Errorf("append to %s: %w", name, err)
+		return fmt.Errorf("%w: append to %s: %w", ErrUnavailable, name, err)
 	}
 	return nil
 }
@@ -51,14 +51,14 @@ func (store *Store) ReadRecords(name string) ([][]byte, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", name, err)
+		return nil, fmt.Errorf("%w: read %s: %w", ErrUnavailable, name, err)
 	}
 
 	var records [][]byte
 	for line := range bytes.Lines(contents[:completeLength(contents)]) {
 		record, err := store.decryptLine(name, line)
 		if err != nil {
-			return nil, fmt.Errorf("read %s, record %d: %w", name, len(records)+1, err)
+			return nil, fmt.Errorf("%w: read %s, record %d: %w", ErrUnavailable, name, len(records)+1, err)
 		}
 		records = append(records, record)
 	}

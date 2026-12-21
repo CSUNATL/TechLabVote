@@ -1,0 +1,97 @@
+// Package web turns the application's rules into pages and forms. It decides what
+// each visitor is shown; whether a change is allowed is decided by the packages
+// that make it.
+package web
+
+import (
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+
+	"vote.techlab.csun.edu/votingapp/internal/audit"
+	"vote.techlab.csun.edu/votingapp/internal/auth"
+	"vote.techlab.csun.edu/votingapp/internal/issue"
+	"vote.techlab.csun.edu/votingapp/internal/roles"
+	assets "vote.techlab.csun.edu/votingapp/web"
+)
+
+// maximumRequestBytes limits what a request may upload. It leaves room for lists
+// of tens of thousands of addresses.
+const maximumRequestBytes = 1 << 20
+
+// Parts are the components the pages present.
+type Parts struct {
+	PublicHostname    string
+	RootAdministrator string
+	Login             *auth.Authenticator
+	Directory         *roles.Directory
+	Issues            *issue.Registry
+	AuditLog          *audit.Log
+	// Logger must never be given identities or network addresses.
+	Logger *slog.Logger
+}
+
+// site is Parts with the loaded pages.
+type site struct {
+	Parts
+	logger *slog.Logger
+	pages  pageSet
+}
+
+// New returns the handler for the whole site.
+func New(parts Parts) (http.Handler, error) {
+	pages, err := loadPages(assets.Files)
+	if err != nil {
+		return nil, err
+	}
+	static, err := fs.Sub(assets.Files, "static")
+	if err != nil {
+		return nil, fmt.Errorf("load static files: %w", err)
+	}
+	site := &site{Parts: parts, logger: parts.Logger, pages: pages}
+
+	routes := http.NewServeMux()
+	routes.HandleFunc("GET /{$}", site.showStart)
+	routes.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	routes.HandleFunc("GET "+auth.LoginPath, parts.Login.BeginLogin)
+	routes.HandleFunc("GET "+auth.CallbackPath, parts.Login.CompleteLogin)
+	routes.Handle("/u/", parts.Login.RequireSession(site.memberRoutes()))
+
+	return site.recoverFromPanic(withSecurityHeaders(http.MaxBytesHandler(routes, maximumRequestBytes))), nil
+}
+
+// memberRoutes returns the addresses that need a login.
+func (site *site) memberRoutes() http.Handler {
+	routes := http.NewServeMux()
+	routes.HandleFunc("POST /u/logout", site.Login.Logout)
+	routes.Handle("GET "+auth.HomePath+"{$}", site.forMembers(site.showHome))
+
+	routes.Handle("GET /u/users", site.forMembers(site.showUsers))
+	routes.Handle("POST /u/users/add", site.forMembers(site.addUsers))
+	routes.Handle("POST /u/users/remove", site.changeUser(site.Directory.RemoveUser))
+	routes.Handle("POST /u/users/promote", site.changeUser(site.Directory.PromoteAdministrator))
+	routes.Handle("POST /u/users/demote", site.changeUser(site.Directory.DemoteAdministrator))
+	routes.Handle("GET /u/audit", site.forMembers(site.showSiteAudit))
+
+	routes.Handle("POST /u/issues", site.forMembers(site.createIssue))
+	routes.Handle("GET /u/issues/{id}", site.forMembers(site.showIssue))
+	routes.Handle("GET /u/issues/{id}/audit", site.forMembers(site.showIssueAudit))
+	routes.Handle("POST /u/issues/{id}/edit", site.changeIssue(site.editIssue))
+	routes.Handle("POST /u/issues/{id}/open", site.changeIssue(ignoringForm(site.Issues.Open)))
+	routes.Handle("POST /u/issues/{id}/close", site.changeIssue(ignoringForm(site.Issues.Close)))
+	routes.Handle("POST /u/issues/{id}/reopen", site.changeIssue(ignoringForm(site.Issues.Reopen)))
+	routes.Handle("POST /u/issues/{id}/archive", site.changeIssue(ignoringForm(site.Issues.Archive)))
+	routes.Handle("POST /u/issues/{id}/make-public", site.changeIssue(site.makeResultsPublic))
+	routes.Handle("POST /u/issues/{id}/make-private", site.changeIssue(site.makeResultsPrivate))
+	routes.Handle("POST /u/issues/{id}/voters/add", site.changeIssue(site.addVoters))
+	routes.Handle("POST /u/issues/{id}/voters/remove", site.changeIssue(withFormEmail(site.Issues.RemoveVoter)))
+	routes.Handle("POST /u/issues/{id}/managers/promote", site.changeIssue(withFormEmail(site.Issues.PromoteManager)))
+	routes.Handle("POST /u/issues/{id}/managers/demote", site.changeIssue(withFormEmail(site.Issues.DemoteManager)))
+	return routes
+}
+
+// showStart shows the page for people who have not logged in.
+func (site *site) showStart(response http.ResponseWriter, _ *http.Request) {
+	site.show(response, http.StatusOK, pageStart, pageData{Title: "Welcome"})
+}

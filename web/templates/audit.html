@@ -1,0 +1,18 @@
+{{define "content"}}
+<p class="note">Newest first. Voting is never recorded here.</p>
+<table>
+<tr><th>Time (UTC)</th><th>Who</th><th>Action</th><th>Issue</th><th>Affected</th><th>Detail</th></tr>
+{{range .Content}}
+<tr>
+<td>{{.Time.Format "2006-01-02 15:04:05"}}</td>
+<td>{{.Actor}}</td>
+<td>{{.Action}}</td>
+<td>{{.IssueID}}</td>
+<td>{{range .Targets}}{{.}}<br>{{end}}</td>
+<td>{{.Detail}}</td>
+</tr>
+{{else}}
+<tr><td colspan="6">Nothing has been recorded.</td></tr>
+{{end}}
+</table>
+{{end}}

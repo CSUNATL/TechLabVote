@@ -1,0 +1,374 @@
+package web
+
+import (
+	"bytes"
+	"crypto/tls"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"vote.techlab.csun.edu/votingapp/internal/audit"
+	"vote.techlab.csun.edu/votingapp/internal/auth"
+	"vote.techlab.csun.edu/votingapp/internal/auth/keycloaktest"
+	"vote.techlab.csun.edu/votingapp/internal/config"
+	"vote.techlab.csun.edu/votingapp/internal/issue"
+	"vote.techlab.csun.edu/votingapp/internal/roles"
+	"vote.techlab.csun.edu/votingapp/internal/store"
+)
+
+const (
+	root     = "root@example.edu"
+	alice    = "alice@example.edu"
+	bob      = "bob@example.edu"
+	stranger = "stranger@example.edu"
+)
+
+// TestMain lets the login code accept the fake Keycloak's certificate.
+func TestMain(m *testing.M) {
+	http.DefaultTransport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	os.Exit(m.Run())
+}
+
+// testSite is the complete site, running against a fake Keycloak.
+type testSite struct {
+	server   *httptest.Server
+	keycloak *keycloaktest.Keycloak
+	parts    Parts
+	log      *bytes.Buffer
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newTestSite starts a site whose users are root, alice, and bob.
+func newTestSite(t *testing.T) *testSite {
+	t.Helper()
+	site := &testSite{keycloak: keycloaktest.Start(t), log: &bytes.Buffer{}}
+	logger := slog.New(slog.NewTextHandler(site.log, nil))
+
+	directoryPath := t.TempDir()
+	must(t, os.Chmod(directoryPath, 0o700))
+	dataStore, err := store.Open(directoryPath, bytes.Repeat([]byte{1}, 32))
+	must(t, err)
+	t.Cleanup(func() { dataStore.Close() })
+	auditLog, err := audit.Open(dataStore)
+	must(t, err)
+	var issues *issue.Registry
+	isActiveVoter := func(emailAddress string) (bool, error) { return issues.IsActiveVoter(emailAddress) }
+	directory, err := roles.OpenDirectory(dataStore, auditLog, root, isActiveVoter)
+	must(t, err)
+	issues, err = issue.OpenRegistry(dataStore, auditLog, directory)
+	must(t, err)
+	_, err = directory.AddUsers(root, []string{alice, bob})
+	must(t, err)
+
+	// The site needs its own address, which is known once the server has started.
+	var handler http.Handler
+	site.server = httptest.NewTLSServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		handler.ServeHTTP(response, request)
+	}))
+	t.Cleanup(site.server.Close)
+	hostname := strings.TrimPrefix(site.server.URL, "https://")
+	site.parts = Parts{
+		PublicHostname: hostname, RootAdministrator: root, Directory: directory, Issues: issues, AuditLog: auditLog,
+		Login: auth.New(loginSettings(t, site.keycloak.Server.URL), hostname, logger), Logger: logger,
+	}
+	handler, err = New(site.parts)
+	must(t, err)
+	return site
+}
+
+// loginSettings goes through config.Load, the only way to create a Secret.
+func loginSettings(t *testing.T, issuerURL string) config.OIDCConfig {
+	t.Helper()
+	path := t.TempDir() + "/.env"
+	must(t, os.WriteFile(path, []byte(strings.Join([]string{
+		"PUBLIC_HOSTNAME=vote.example.edu", "ROOT_ADMIN_EMAIL=" + root, "DATA_DIR=/unused",
+		"DATA_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"TLS_MODE=files", "TLS_CERT_FILE=/unused", "TLS_KEY_FILE=/unused", "OIDC_ISSUER_URL=" + issuerURL,
+		"OIDC_CLIENT_ID=" + keycloaktest.ClientID, "OIDC_CLIENT_SECRET=" + keycloaktest.ClientSecret,
+	}, "\n")), 0o600))
+	loaded, err := config.Load(path)
+	must(t, err)
+	return loaded.OIDC
+}
+
+// browser is one person's browser. It does not follow redirects.
+type browser struct {
+	t    *testing.T
+	site *testSite
+	http *http.Client
+}
+
+// newBrowser returns a browser that is not logged in.
+func (site *testSite) newBrowser(t *testing.T) *browser {
+	jar, _ := cookiejar.New(nil)
+	return &browser{t, site, &http.Client{
+		Transport:     site.server.Client().Transport,
+		Jar:           jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+// logIn returns a browser in which a person has completed the login.
+func (site *testSite) logIn(t *testing.T, emailAddress string) *browser {
+	t.Helper()
+	person := site.newBrowser(t)
+	toKeycloak := person.get(auth.LoginPath)
+	address, err := url.Parse(toKeycloak.location)
+	must(t, err)
+	site.keycloak.Login = address.Query()
+	site.keycloak.AlterClaims = func(claims map[string]any) { claims["email"] = emailAddress }
+	back := person.get(auth.CallbackPath + "?code=" + keycloaktest.LoginCode + "&state=" + address.Query().Get("state"))
+	if back.location != auth.HomePath {
+		t.Fatalf("login failed: %d %s, log: %s", back.status, back.body, site.log)
+	}
+	return person
+}
+
+// result is a received response.
+type result struct {
+	status   int
+	location string
+	body     string
+	header   http.Header
+}
+
+func (browser *browser) send(request *http.Request) result {
+	browser.t.Helper()
+	response, err := browser.http.Do(request)
+	must(browser.t, err)
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	must(browser.t, err)
+	return result{response.StatusCode, response.Header.Get("Location"), string(body), response.Header}
+}
+
+func (browser *browser) get(path string) result {
+	browser.t.Helper()
+	request, err := http.NewRequest(http.MethodGet, browser.site.server.URL+path, nil)
+	must(browser.t, err)
+	return browser.send(request)
+}
+
+var tokenPattern = regexp.MustCompile(`name="anti_forgery_token" value="([^"]+)"`)
+
+// post submits a form with the token found on the home page, as a person would.
+func (browser *browser) post(path string, form url.Values) result {
+	browser.t.Helper()
+	match := tokenPattern.FindStringSubmatch(browser.get(auth.HomePath).body)
+	if match == nil {
+		browser.t.Fatal("the home page has no anti-forgery token")
+	}
+	values := url.Values{auth.AntiForgeryField: {match[1]}}
+	for name, value := range form {
+		values[name] = value
+	}
+	request, err := http.NewRequest(http.MethodPost, browser.site.server.URL+path, strings.NewReader(values.Encode()))
+	must(browser.t, err)
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return browser.send(request)
+}
+
+// mustPost submits a form and checks that it was accepted.
+func (browser *browser) mustPost(path string, form url.Values) result {
+	browser.t.Helper()
+	response := browser.post(path, form)
+	if response.status != http.StatusSeeOther {
+		browser.t.Fatalf("%s: status %d: %s", path, response.status, response.body)
+	}
+	return response
+}
+
+func expectContains(t *testing.T, page result, wanted ...string) {
+	t.Helper()
+	for _, text := range wanted {
+		if !strings.Contains(page.body, text) {
+			t.Errorf("page (status %d) lacks %q: %s", page.status, text, page.body)
+		}
+	}
+}
+
+func expectLacks(t *testing.T, page result, unwanted ...string) {
+	t.Helper()
+	for _, text := range unwanted {
+		if strings.Contains(page.body, text) {
+			t.Errorf("page contains %q", text)
+		}
+	}
+}
+
+// createIssue creates an issue as root, managed by alice, with bob as voter.
+func (site *testSite) createIssue(t *testing.T, rootBrowser *browser) {
+	t.Helper()
+	created := rootBrowser.mustPost("/u/issues", url.Values{"text": {"Shall we paint it?"}, "options": {"Yes\r\n\r\nNo\r\n"}})
+	if created.location != "/u/issues/1" {
+		t.Fatalf("creation led to %q", created.location)
+	}
+	rootBrowser.mustPost("/u/issues/1/managers/promote", url.Values{"email": {alice}})
+	rootBrowser.mustPost("/u/issues/1/voters/add", url.Values{"emails": {bob}})
+}
+
+func TestStartPageOffersLogin(t *testing.T) {
+	site := newTestSite(t)
+	page := site.newBrowser(t).get("/")
+	expectContains(t, page, auth.LoginPath)
+	for _, name := range []string{"Content-Security-Policy", "Strict-Transport-Security", "Referrer-Policy", "X-Content-Type-Options"} {
+		if page.header.Get(name) == "" {
+			t.Errorf("header %s is missing", name)
+		}
+	}
+	if style := site.newBrowser(t).get("/static/style.css"); style.status != http.StatusOK {
+		t.Errorf("style sheet: status %d", style.status)
+	}
+}
+
+func TestPagesRequireLogin(t *testing.T) {
+	site := newTestSite(t)
+	for _, path := range []string{"/u/", "/u/users", "/u/audit", "/u/issues/1", "/u/issues/1/audit", "/u/nonexistent"} {
+		if page := site.newBrowser(t).get(path); page.location != auth.LoginPath {
+			t.Errorf("%s: status %d, location %q", path, page.status, page.location)
+		}
+	}
+}
+
+// TestStrangerLearnsNothing covers someone who can log in but is not a site user.
+func TestStrangerLearnsNothing(t *testing.T) {
+	site := newTestSite(t)
+	site.createIssue(t, site.logIn(t, root))
+	outsider := site.logIn(t, stranger)
+	var pages []result
+	for _, path := range []string{"/u/", "/u/users", "/u/audit", "/u/issues/1", "/u/issues/2"} {
+		pages = append(pages, outsider.get(path))
+	}
+	for _, page := range pages {
+		if page.status != http.StatusForbidden || page.body != pages[0].body {
+			t.Errorf("status %d; pages must be identical refusals", page.status)
+		}
+		expectLacks(t, page, "paint", alice, bob)
+	}
+	expectContains(t, pages[0], "Log out")
+}
+
+func TestAdministratorManagesUsers(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	admin.mustPost("/u/users/add", url.Values{"emails": {"Carol@example.edu, dave@example.edu"}})
+	admin.mustPost("/u/users/promote", url.Values{"email": {"carol@example.edu"}})
+	admin.mustPost("/u/users/remove", url.Values{"email": {"dave@example.edu"}})
+	page := admin.get("/u/users")
+	expectContains(t, page, "carol@example.edu", "Demote", "Root administrator")
+	expectLacks(t, page, "dave@example.edu")
+
+	refused := admin.post("/u/users/add", url.Values{"emails": {"erin@example.edu nonsense"}})
+	if refused.status != http.StatusBadRequest {
+		t.Errorf("invalid list: status %d", refused.status)
+	}
+	expectContains(t, refused, "nonsense")
+	expectContains(t, admin.get("/u/audit"), "users.add", "admin.promote", "users.remove")
+
+	// Giving up one's own right must not end on a refusal page.
+	carol := site.logIn(t, "carol@example.edu")
+	if done := carol.mustPost("/u/users/demote", url.Values{"email": {"carol@example.edu"}}); done.location != auth.HomePath {
+		t.Errorf("after demoting oneself: %q", done.location)
+	}
+}
+
+func TestIssueLifeThroughPages(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	site.createIssue(t, admin)
+	expectLacks(t, admin.get("/u/"), "Create an issue")
+
+	manager := site.logIn(t, alice)
+	manager.mustPost("/u/issues/1/edit", url.Values{"text": {"Shall we paint it <b>red</b>?"}, "options": {"Yes\nNo\nLater"}})
+	expectContains(t, manager.get("/u/issues/1"), "&lt;b&gt;red&lt;/b&gt;", "Later", bob, "Open voting")
+	for _, step := range []string{"open", "make-public", "close", "reopen", "close", "archive"} {
+		manager.mustPost("/u/issues/1/"+step, nil)
+	}
+	archived := manager.get("/u/issues/1")
+	expectContains(t, archived, "archived", "public results")
+	expectLacks(t, archived, "Reopen voting", "Make manager", "Add voters")
+	expectContains(t, manager.get("/u/issues/1/audit"), "issue.archive", "results.make-public")
+	expectContains(t, admin.get("/u/"), "Create an issue")
+}
+
+func TestManagerDemotingThemselvesReturnsHome(t *testing.T) {
+	site := newTestSite(t)
+	site.createIssue(t, site.logIn(t, root))
+	manager := site.logIn(t, alice)
+	if done := manager.mustPost("/u/issues/1/managers/demote", url.Values{"email": {alice}}); done.location != auth.HomePath {
+		t.Errorf("led to %q", done.location)
+	}
+}
+
+func TestVoterSeesOnlyTheQuestion(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	site.createIssue(t, admin)
+	voter := site.logIn(t, bob)
+	if draft := voter.get("/u/issues/1"); draft.status != http.StatusForbidden {
+		t.Errorf("a voter saw a draft: status %d", draft.status)
+	}
+	expectLacks(t, voter.get("/u/"), "paint")
+
+	admin.mustPost("/u/issues/1/open", nil)
+	expectContains(t, voter.get("/u/"), "paint", "Voter")
+	page := voter.get("/u/issues/1")
+	expectContains(t, page, "paint", "Yes")
+	expectLacks(t, page, alice, "Close voting", "/audit")
+	for _, path := range []string{"/u/users", "/u/audit", "/u/issues/1/audit"} {
+		if status := voter.get(path).status; status != http.StatusForbidden {
+			t.Errorf("%s: status %d", path, status)
+		}
+	}
+	if refused := voter.post("/u/issues/1/close", nil); refused.status != http.StatusForbidden {
+		t.Errorf("a voter closed the issue: status %d", refused.status)
+	}
+}
+
+func TestLogoutThroughPage(t *testing.T) {
+	site := newTestSite(t)
+	person := site.logIn(t, alice)
+	if left := person.post("/u/logout", nil); !strings.Contains(left.header.Get("Refresh"), site.keycloak.Server.URL+"/logout") {
+		t.Errorf("logout did not lead to Keycloak: %v", left.header)
+	}
+	if page := person.get("/u/"); page.location != auth.LoginPath {
+		t.Error("still logged in")
+	}
+}
+
+func TestOversizedFormIsRefused(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	large := url.Values{"emails": {strings.Repeat("x", maximumRequestBytes)}}
+	if response := admin.post("/u/users/add", large); response.status < 400 {
+		t.Errorf("status %d", response.status)
+	}
+}
+
+func TestPanicIsLoggedWithoutAddress(t *testing.T) {
+	var log bytes.Buffer
+	site := &site{logger: slog.New(slog.NewTextHandler(&log, nil))}
+	failing := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("test failure") })
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	response := httptest.NewRecorder()
+	site.recoverFromPanic(failing).ServeHTTP(response, request)
+	if response.Code != http.StatusInternalServerError || !strings.Contains(log.String(), "test failure") {
+		t.Errorf("status %d, log %s", response.Code, &log)
+	}
+	if strings.Contains(log.String(), request.RemoteAddr) {
+		t.Error("the log contains the client's address")
+	}
+}

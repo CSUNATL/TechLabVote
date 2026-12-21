@@ -1,0 +1,32 @@
+{{define "content"}}
+{{$visitor := .Visitor}}
+<section>
+<h2>Add site users</h2>
+<form method="post" action="/u/users/add">
+{{template "token" $visitor}}
+<label for="emails">Email addresses, separated by spaces, commas, or new lines</label>
+<textarea id="emails" name="emails" rows="4" required></textarea>
+<button>Add</button>
+</form>
+</section>
+<table>
+<tr><th>Email</th><th>Role</th><th>Change</th></tr>
+{{$root := .Content.RootAdministrator}}
+{{range .Content.Users}}
+<tr>
+<td>{{.Email}}</td>
+<td>{{if eq .Email $root}}Root administrator{{else if .Administrator}}Administrator{{else}}Site user{{end}}</td>
+<td>
+{{if ne .Email $root}}
+{{if .Administrator}}
+<form method="post" action="/u/users/demote">{{template "token" $visitor}}<input type="hidden" name="email" value="{{.Email}}"><button>Demote</button></form>
+{{else}}
+<form method="post" action="/u/users/promote">{{template "token" $visitor}}<input type="hidden" name="email" value="{{.Email}}"><button>Make administrator</button></form>
+{{end}}
+<form method="post" action="/u/users/remove">{{template "token" $visitor}}<input type="hidden" name="email" value="{{.Email}}"><button>Remove</button></form>
+{{end}}
+</td>
+</tr>
+{{end}}
+</table>
+{{end}}

@@ -10,6 +10,8 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
 
@@ -132,7 +134,17 @@ func (authenticator *Authenticator) Logout(response http.ResponseWriter, request
 			"On a shared computer, close the browser completely.", http.StatusServiceUnavailable)
 		return
 	}
-	http.Redirect(response, request, logoutURL, http.StatusSeeOther)
+	leaveTo(response, logoutURL)
+}
+
+// leaveTo sends the browser to another site after a form was submitted. A redirect
+// would not do: browsers apply the page's form-action policy to every redirect that
+// follows a form, and campus login may add hosts that cannot be listed in advance.
+func leaveTo(response http.ResponseWriter, destination string) {
+	response.Header().Set("Refresh", "0; url="+destination)
+	response.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(response, "<!DOCTYPE html><title>Logging out</title><p><a href=\"%s\">Finish logging out</a></p>",
+		html.EscapeString(destination))
 }
 
 // RequireSession lets a request reach next only if it belongs to a live session

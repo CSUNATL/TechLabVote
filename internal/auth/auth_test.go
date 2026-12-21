@@ -11,12 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"vote.techlab.csun.edu/votingapp/internal/auth/keycloaktest"
 	"vote.techlab.csun.edu/votingapp/internal/config"
 )
 
 // testSite is the voting service with a browser and a fake Keycloak.
 type testSite struct {
-	keycloak      *fakeKeycloak
+	keycloak      *keycloaktest.Keycloak
 	authenticator *Authenticator
 	server        *httptest.Server
 	// browser keeps cookies and does not follow redirects.
@@ -28,17 +29,17 @@ type testSite struct {
 // session's email address.
 func newTestSite(t *testing.T) *testSite {
 	t.Helper()
-	site := &testSite{keycloak: newFakeKeycloak(t), log: &bytes.Buffer{}}
+	site := &testSite{keycloak: keycloaktest.Start(t), log: &bytes.Buffer{}}
 
 	// The handler is set after the server starts, since it needs the address.
 	routes := http.NewServeMux()
 	site.server = httptest.NewTLSServer(routes)
 	t.Cleanup(site.server.Close)
 
-	settings := loadOIDCConfig(t, site.keycloak.server.URL)
+	settings := loadOIDCConfig(t, site.keycloak.Server.URL)
 	hostname := strings.TrimPrefix(site.server.URL, "https://")
 	site.authenticator = New(settings, hostname, slog.New(slog.NewTextHandler(site.log, nil)))
-	site.authenticator.keycloak.httpClient = site.keycloak.server.Client()
+	site.authenticator.keycloak.httpClient = site.keycloak.Server.Client()
 
 	routes.HandleFunc("GET "+LoginPath, site.authenticator.BeginLogin)
 	routes.HandleFunc("GET "+CallbackPath, site.authenticator.CompleteLogin)
@@ -68,7 +69,7 @@ func loadOIDCConfig(t *testing.T, issuerURL string) config.OIDCConfig {
 		"PUBLIC_HOSTNAME=vote.example.edu", "ROOT_ADMIN_EMAIL=root@example.edu", "DATA_DIR=/unused",
 		"DATA_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 		"TLS_MODE=files", "TLS_CERT_FILE=/unused", "TLS_KEY_FILE=/unused",
-		"OIDC_ISSUER_URL=" + issuerURL, "OIDC_CLIENT_ID=" + testClientID, "OIDC_CLIENT_SECRET=" + testClientSecret,
+		"OIDC_ISSUER_URL=" + issuerURL, "OIDC_CLIENT_ID=" + keycloaktest.ClientID, "OIDC_CLIENT_SECRET=" + keycloaktest.ClientSecret,
 	}, "\n"))
 	loaded, err := config.Load(path)
 	if err != nil {
@@ -116,14 +117,14 @@ func (site *testSite) beginLogin(t *testing.T) {
 	if err != nil || response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("login did not redirect: %s, log: %s", response.Status, site.log)
 	}
-	site.keycloak.login = destination.Query()
+	site.keycloak.Login = destination.Query()
 }
 
 // finishLogin returns to the callback as Keycloak would after a successful login.
 func (site *testSite) finishLogin(t *testing.T) *http.Response {
 	t.Helper()
 	return site.get(t, CallbackPath+"?"+url.Values{
-		"code": {testLoginCode}, "state": {site.keycloak.login.Get("state")},
+		"code": {keycloaktest.LoginCode}, "state": {site.keycloak.Login.Get("state")},
 	}.Encode())
 }
 
@@ -139,7 +140,7 @@ func TestLoginEstablishesSession(t *testing.T) {
 	site := newTestSite(t)
 	site.expectLoggedOut(t)
 	site.beginLogin(t)
-	if scope := site.keycloak.login.Get("scope"); scope != "openid email" {
+	if scope := site.keycloak.Login.Get("scope"); scope != "openid email" {
 		t.Errorf("requested scopes %q", scope)
 	}
 
@@ -197,7 +198,7 @@ func TestLoginRefusesBadTokens(t *testing.T) {
 	for description, alter := range alterations {
 		t.Run(description, func(t *testing.T) {
 			site := newTestSite(t)
-			site.keycloak.alterClaims = alter
+			site.keycloak.AlterClaims = alter
 			site.beginLogin(t)
 			if response := site.finishLogin(t); response.StatusCode != http.StatusForbidden {
 				t.Errorf("status = %s", response.Status)
@@ -209,7 +210,7 @@ func TestLoginRefusesBadTokens(t *testing.T) {
 
 func TestLoginRefusesForgedSignature(t *testing.T) {
 	site := newTestSite(t)
-	site.keycloak.signingKey = newTestKey()
+	site.keycloak.SigningKey = keycloaktest.NewKey()
 	site.beginLogin(t)
 	if response := site.finishLogin(t); response.StatusCode != http.StatusForbidden {
 		t.Errorf("status = %s", response.Status)
@@ -226,13 +227,13 @@ func TestCallbackRefusesUnrelatedRequests(t *testing.T) {
 		site.expectLoggedOut(t)
 	}
 
-	expectRefused("no login begun", "?code="+testLoginCode+"&state=")
+	expectRefused("no login begun", "?code="+keycloaktest.LoginCode+"&state=")
 	site.beginLogin(t)
-	expectRefused("wrong state", "?code="+testLoginCode+"&state=other")
+	expectRefused("wrong state", "?code="+keycloaktest.LoginCode+"&state=other")
 	// The failed attempt above must have used up the login.
-	expectRefused("attempt reused", "?code="+testLoginCode+"&state="+site.keycloak.login.Get("state"))
+	expectRefused("attempt reused", "?code="+keycloaktest.LoginCode+"&state="+site.keycloak.Login.Get("state"))
 	site.beginLogin(t)
-	expectRefused("cancelled at Keycloak", "?error=access_denied&state="+site.keycloak.login.Get("state"))
+	expectRefused("cancelled at Keycloak", "?error=access_denied&state="+site.keycloak.Login.Get("state"))
 }
 
 func TestChangesRequireAntiForgeryToken(t *testing.T) {
@@ -282,11 +283,11 @@ func TestLogoutEndsSession(t *testing.T) {
 	response := site.postForm(t, "/u/logout", url.Values{AntiForgeryField: {site.currentToken(t)}})
 	site.expectLoggedOut(t)
 
-	destination, err := response.Location()
+	destination, err := url.Parse(strings.TrimPrefix(response.Header.Get("Refresh"), "0; url="))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if address := "https://" + destination.Host + destination.Path; address != site.keycloak.server.URL+"/logout" {
+	if address := "https://" + destination.Host + destination.Path; address != site.keycloak.Server.URL+"/logout" {
 		t.Errorf("logout led to %s, not to Keycloak", address)
 	}
 	if destination.Query().Get("id_token_hint") == "" {
@@ -333,7 +334,7 @@ func TestLogNeverNamesPeople(t *testing.T) {
 	site := newTestSite(t)
 	site.beginLogin(t)
 	site.finishLogin(t)
-	site.keycloak.alterClaims = func(claims map[string]any) { claims["nonce"] = "other" }
+	site.keycloak.AlterClaims = func(claims map[string]any) { claims["nonce"] = "other" }
 	site.beginLogin(t)
 	site.finishLogin(t)
 
@@ -341,7 +342,7 @@ func TestLogNeverNamesPeople(t *testing.T) {
 	if log == "" {
 		t.Error("the failed login was not logged")
 	}
-	for _, private := range []string{"voter@", "127.0.0.1", testClientSecret} {
+	for _, private := range []string{"voter@", "127.0.0.1", keycloaktest.ClientSecret} {
 		if strings.Contains(log, private) {
 			t.Errorf("log contains %q: %s", private, log)
 		}

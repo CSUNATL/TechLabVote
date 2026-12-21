@@ -1,0 +1,86 @@
+// Command votingapp serves the voting site. See ARCHITECTURE.md.
+package main
+
+import (
+	"context"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"vote.techlab.csun.edu/votingapp/internal/audit"
+	"vote.techlab.csun.edu/votingapp/internal/auth"
+	"vote.techlab.csun.edu/votingapp/internal/config"
+	"vote.techlab.csun.edu/votingapp/internal/issue"
+	"vote.techlab.csun.edu/votingapp/internal/roles"
+	"vote.techlab.csun.edu/votingapp/internal/serving"
+	"vote.techlab.csun.edu/votingapp/internal/store"
+	"vote.techlab.csun.edu/votingapp/internal/web"
+)
+
+func main() {
+	environmentFile := flag.String("env", "/etc/votingapp/.env", "path of the configuration file")
+	flag.Parse()
+
+	// The system journal adds the time.
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := run(*environmentFile, logger); err != nil {
+		logger.Error("service failed", "reason", err)
+		os.Exit(1)
+	}
+}
+
+// run loads the configuration and data and serves the site until the process is
+// told to stop.
+func run(environmentFile string, logger *slog.Logger) error {
+	settings, err := config.Load(environmentFile)
+	if err != nil {
+		return err
+	}
+	dataStore, err := store.Open(settings.DataDir, []byte(settings.DataEncryptionKey.Reveal()))
+	if err != nil {
+		return err
+	}
+	defer dataStore.Close()
+
+	handler, err := assemble(settings, dataStore, logger)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	return serving.Run(ctx, settings, handler, logger)
+}
+
+// assemble loads the stored data and connects the application's parts.
+func assemble(settings config.Config, dataStore *store.Store, logger *slog.Logger) (http.Handler, error) {
+	auditLog, err := audit.Open(dataStore)
+	if err != nil {
+		return nil, err
+	}
+
+	// The directory and the registry need each other. The function refers to the
+	// variable, which is set below before anything can call the function.
+	var issues *issue.Registry
+	isActiveVoter := func(emailAddress string) (bool, error) { return issues.IsActiveVoter(emailAddress) }
+	directory, err := roles.OpenDirectory(dataStore, auditLog, settings.RootAdminEmail, isActiveVoter)
+	if err != nil {
+		return nil, err
+	}
+	issues, err = issue.OpenRegistry(dataStore, auditLog, directory)
+	if err != nil {
+		return nil, err
+	}
+
+	return web.New(web.Parts{
+		PublicHostname:    settings.PublicHostname,
+		RootAdministrator: settings.RootAdminEmail,
+		Login:             auth.New(settings.OIDC, settings.PublicHostname, logger),
+		Directory:         directory,
+		Issues:            issues,
+		AuditLog:          auditLog,
+		Logger:            logger,
+	})
+}
