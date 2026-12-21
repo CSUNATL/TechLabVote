@@ -132,10 +132,13 @@ A JSON file downloaded by the voter containing: issue identifier, ballot key pai
 - Authorization-code flow with PKCE, `state`, and `nonce`. Confidential client. Scopes `openid email`.
 - Libraries: `github.com/coreos/go-oidc/v3` and `golang.org/x/oauth2`.
 - Redirect URI to register in Keycloak: `https://vote.techlab.csun.edu/auth/callback`.
-- The `email` claim is lower-cased and used as the user key. `email_verified` is ignored (AUTH-3).
-- Sessions are held in server memory, keyed by a random 256-bit identifier. A restart logs everyone out; nothing about sessions reaches disk.
+- The `email` claim is lower-cased and used as the user key. `email_verified` is ignored (AUTH-3). Every address, from any source, is normalised by `internal/email`, which refuses non-ASCII characters because some lower-case to ordinary letters and could impersonate another address.
+- Keycloak is first contacted at the first login, not at startup, so the service can restart and accept anonymous ballots while Keycloak is down.
+- The values tying Keycloak's answer to a login (`state`, `nonce`, PKCE verifier) are kept in a cookie, `__Secure-login`, `Path=/auth`, 10 minutes.
+- Sessions are held in server memory, keyed by a random 256-bit identifier. A restart logs everyone out; nothing about sessions reaches disk. A session ends after 30 minutes idle or 8 hours in total.
 - Cookie: `__Secure-session`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/u`. `Lax` is required so the cookie survives the redirect back from Keycloak.
 - Every state-changing authenticated request carries a per-session anti-forgery token.
+- Logout ends this application's session only. The person stays logged in at Keycloak.
 - The root admin is recognised by comparing the session email with `ROOT_ADMIN_EMAIL` on every authorisation check, so no data-file edit can demote them.
 
 ---
@@ -229,6 +232,7 @@ data/
 cmd/votingapp/        process entry point, wiring
 internal/config/      .env loading and validation
 internal/store/       encrypted atomic JSON file store
+internal/email/       the one normal form of an email address
 internal/auth/        OIDC login, sessions, anti-forgery tokens
 internal/roles/       authorisation decisions (table in section 5)
 internal/issue/       issue state machine, voter and manager lists

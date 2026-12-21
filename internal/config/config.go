@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"vote.techlab.csun.edu/votingapp/internal/email"
 )
 
 // Names of the settings accepted in the .env file.
@@ -120,7 +122,7 @@ func buildConfig(settings map[string]string) (Config, error) {
 	config := Config{
 		PublicHostname:    reader.required(settingPublicHostname, parseHostname),
 		OIDC:              buildOIDCConfig(reader),
-		RootAdminEmail:    reader.required(settingRootAdminEmail, parseEmail),
+		RootAdminEmail:    reader.required(settingRootAdminEmail, email.Normalize),
 		DataDir:           reader.required(settingDataDir, parseAbsolutePath),
 		DataEncryptionKey: Secret{reader.required(settingDataEncryptionKey, parseEncryptionKey)},
 		TLS:               buildTLSConfig(reader),
@@ -151,7 +153,7 @@ func buildTLSConfig(reader *settingReader) TLSConfig {
 	case TLSModeACME:
 		return TLSConfig{
 			Mode:             mode,
-			ACMEContactEmail: reader.required(settingACMEContactEmail, parseEmail),
+			ACMEContactEmail: reader.required(settingACMEContactEmail, email.Normalize),
 			ACMEDirectoryURL: reader.optional(settingACMEDirectoryURL, parseHTTPSURL),
 		}
 	case TLSModeFiles:

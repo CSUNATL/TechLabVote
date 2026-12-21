@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/mail"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -76,17 +75,6 @@ func parseHostname(rawValue string) (string, error) {
 		return "", errors.New("must be a fully qualified host name without scheme, port, or path")
 	}
 	return hostname, nil
-}
-
-// parseEmail accepts a bare email address and returns it in lower case, because
-// identities are compared case-insensitively (AUTH-3).
-func parseEmail(rawValue string) (string, error) {
-	address, err := mail.ParseAddress(rawValue)
-	// ParseAddress also accepts "Name <user@host>"; only the bare form is wanted.
-	if err != nil || address.Address != rawValue {
-		return "", errors.New("must be a plain email address")
-	}
-	return strings.ToLower(rawValue), nil
 }
 
 // parseHTTPSURL accepts an absolute https URL and returns it unchanged. Embedded
