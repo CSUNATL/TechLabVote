@@ -1,10 +1,13 @@
 package issue
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"vote.techlab.csun.edu/votingapp/internal/audit"
 	"vote.techlab.csun.edu/votingapp/internal/roles"
@@ -54,6 +57,50 @@ func (registry *Registry) Edit(actor, id, text string, options []string) error {
 		}
 		issue.setWording(text, options)
 		return audit.Event{Action: audit.ActionEditIssue, Detail: issue.describeWording()}, nil
+	})
+}
+
+// maximumReferenceBytes limits reference material, which is stored with the issue
+// and loaded with every issue.
+const maximumReferenceBytes = 256 << 10
+
+// maximumReferenceTitleLength limits the title of reference material, in bytes.
+const maximumReferenceTitleLength = 200
+
+// SetReference sets the title and text of a draft's reference material, or
+// removes both if markdown is empty. The audit entry records the title, and the
+// text's size and hash rather than the text, which may be long; the text itself is
+// in the issue until it is deleted.
+func (registry *Registry) SetReference(actor, id, title, markdown string) error {
+	title = strings.TrimSpace(title)
+	if markdown == "" {
+		title = ""
+	} else if title == "" {
+		return errors.New("the reference material needs a title")
+	}
+	if len(title) > maximumReferenceTitleLength {
+		return fmt.Errorf("the title is longer than %d characters", maximumReferenceTitleLength)
+	}
+	if len(markdown) > maximumReferenceBytes {
+		return fmt.Errorf("the reference material is larger than %d KiB", maximumReferenceBytes>>10)
+	}
+	if !utf8.ValidString(markdown) {
+		return errors.New("the reference material is not a text file in UTF-8")
+	}
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		if issue.State != StateDraft {
+			return audit.Event{}, ErrWrongState
+		}
+		if issue.Reference == markdown && issue.ReferenceTitle == title {
+			return audit.Event{}, nil
+		}
+		issue.Reference, issue.ReferenceTitle = markdown, title
+		detail := "reference material removed"
+		if markdown != "" {
+			detail = fmt.Sprintf("reference material set: %q, %d bytes, SHA-256 %x",
+				title, len(markdown), sha256.Sum256([]byte(markdown)))
+		}
+		return audit.Event{Action: audit.ActionEditIssue, Detail: detail}, nil
 	})
 }
 

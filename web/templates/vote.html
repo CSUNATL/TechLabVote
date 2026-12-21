@@ -13,6 +13,7 @@
 </fieldset>
 <button>Submit vote</button>
 </form>
+{{with .Content.Issue}}{{if .Reference}}<p class="reference-link"><a href="/u/issues/{{.ID}}/reference">Reference Material: {{.ReferenceTitle}}</a></p>{{end}}{{end}}
 </section>
 <section id="key-section" hidden>
 <h2>Your ballot access key file</h2>

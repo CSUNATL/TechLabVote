@@ -19,6 +19,7 @@ const (
 	pageVote        = "vote"
 	pageNothingOpen = "nothingopen"
 	pageAdmin       = "admin"
+	pageReference   = "reference"
 	pageUsers       = "users"
 	pageIssue       = "issue"
 	pageAudit       = "audit"
@@ -53,7 +54,7 @@ type pageSet map[string]*template.Template
 // template stops the program at startup.
 func loadPages(files fs.FS) (pageSet, error) {
 	pages := make(pageSet)
-	for _, name := range []string{pageLoggedOut, pageResults, pageMessage, pageVote, pageNothingOpen, pageAdmin, pageUsers, pageIssue, pageAudit} {
+	for _, name := range []string{pageLoggedOut, pageResults, pageMessage, pageVote, pageNothingOpen, pageAdmin, pageReference, pageUsers, pageIssue, pageAudit} {
 		page, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("load page %s: %w", name, err)

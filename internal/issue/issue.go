@@ -44,7 +44,12 @@ type Issue struct {
 	// Options are the choices offered. A ballot refers to an option by its
 	// position, which cannot change because the wording is frozen at first open.
 	Options []string `json:"options"`
-	State   State    `json:"state"`
+	// Reference is optional reference material in Markdown, shown to voters on a
+	// page of its own. Like the wording, it is fixed once voting opens.
+	Reference string `json:"reference,omitempty"`
+	// ReferenceTitle names the reference material in the link voters see.
+	ReferenceTitle string `json:"referenceTitle,omitempty"`
+	State          State  `json:"state"`
 	// ClosedBefore becomes true at the first close and stays true. Since results
 	// have then been seen, no voter may be added even after a reopen (ISS-15).
 	ClosedBefore bool `json:"closedBefore"`

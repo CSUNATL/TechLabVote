@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -581,5 +582,33 @@ func TestOnlyAdministratorsDeleteArchivedIssues(t *testing.T) {
 	// Nothing but the number and the state is kept.
 	if stored := site.issues[0]; !reflect.DeepEqual(stored, Issue{ID: id, State: StateDeleted}) {
 		t.Errorf("stored after deletion: %+v", stored)
+	}
+}
+
+func TestReferenceMaterialIsFixedWhenVotingOpens(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	must(t, site.SetReference(alice, id, " Background ", "# Background\n\nDetails."))
+	if found := site.mustFind(t, id); found.Reference != "# Background\n\nDetails." || found.ReferenceTitle != "Background" {
+		t.Errorf("reference material stored as %q, %q", found.ReferenceTitle, found.Reference)
+	}
+	if err := site.SetReference(alice, id, " ", "text"); err == nil {
+		t.Error("reference material without a title was accepted")
+	}
+	if err := site.SetReference(alice, id, "Big", strings.Repeat("x", maximumReferenceBytes+1)); err == nil {
+		t.Error("oversized reference material was accepted")
+	}
+	if err := site.SetReference(alice, id, "Bad", "\xff"); err == nil {
+		t.Error("text that is not UTF-8 was accepted")
+	}
+	if err := site.SetReference(bob, id, "Mine", "voter's text"); !errors.Is(err, ErrNotPermitted) {
+		t.Errorf("a voter set reference material: %v", err)
+	}
+	must(t, site.Open(alice, id))
+	expectError(t, "after opening", site.SetReference(alice, id, "", ""), ErrWrongState)
+	entries, err := site.log.ForIssue(id)
+	must(t, err)
+	if !strings.Contains(entries[len(entries)-2].Detail, `reference material set: "Background", 22 bytes`) {
+		t.Errorf("audit entry: %+v", entries[len(entries)-2])
 	}
 }

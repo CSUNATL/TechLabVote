@@ -26,3 +26,7 @@ fieldset { border: 0; padding: 0; margin: 0; }
    orange suggest a judgement of the choice. */
 label.current-vote { background: var(--chosen-background); border-left: .25rem solid var(--chosen-line); padding: .25rem .5rem; border-radius: .25rem; }
 .current-vote-note { font-weight: 600; color: var(--chosen-text); }
+.reference-link { margin-top: 1rem; }
+article.reference { overflow-wrap: anywhere; }
+article.reference pre { overflow-x: auto; background: var(--soft); padding: .75rem; border-radius: .25rem; }
+article.reference table { width: auto; }

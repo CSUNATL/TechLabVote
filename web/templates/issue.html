@@ -13,6 +13,26 @@
 
 <p><a href="{{$address}}/audit">Audit log of this issue</a></p>
 
+<section>
+<h2>Reference material</h2>
+{{if $issue.Reference}}
+<p><a href="{{$address}}/reference">Reference Material: {{$issue.ReferenceTitle}}</a></p>
+{{else}}
+<p>None. Voters see a link to reference material below the options.</p>
+{{end}}
+{{if eq $issue.State "draft"}}
+<form method="post" action="{{$address}}/reference" enctype="multipart/form-data">
+{{template "token" $visitor}}
+<label for="reference-title">Title, shown to voters as "Reference Material: title"</label>
+<input type="text" id="reference-title" name="title" value="{{$issue.ReferenceTitle}}" maxlength="200" required>
+<label for="reference-file">Markdown file (up to 256 KiB)</label>
+<input type="file" id="reference-file" name="file" accept=".md,.markdown,text/markdown,text/plain" required>
+<button>{{if $issue.Reference}}Replace{{else}}Attach{{end}} reference material</button>
+</form>
+{{if $issue.Reference}}<form method="post" action="{{$address}}/reference/remove">{{template "token" $visitor}}<button>Remove reference material</button></form>{{end}}
+{{end}}
+</section>
+
 {{if eq $issue.State "draft"}}
 <section>
 <h2>Edit the wording</h2>
