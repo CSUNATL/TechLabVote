@@ -139,12 +139,12 @@ restoreForm.addEventListener("submit", (event) => {
 });
 
 forgetButton.addEventListener("click", () => {
-  const question = "Remove your ballot from this browser? Your vote still counts, but you can change it only with your ballot key file.";
+  const question = "Remove your ballot access key from this browser? Your vote still counts, but you can change it only with your ballot key file.";
   if (confirm(question)) {
     perform(keyStatus, "Removing…", async () => {
       await forgetBallot(issue, voter);
       voteForm.reset();
-      return "Your ballot was removed from this browser.";
+      return "Your ballot access key was removed from this browser.";
     });
   }
 });
