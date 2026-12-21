@@ -56,7 +56,9 @@ func New(parts Parts) (http.Handler, error) {
 	}
 
 	routes := http.NewServeMux()
-	routes.HandleFunc("GET /{$}", site.showStart)
+	routes.HandleFunc("GET "+auth.AfterLogoutPath+"{$}", enterSite)
+	routes.HandleFunc("GET "+auth.LoggedOutPath, site.showLoggedOut)
+	routes.HandleFunc("GET /results", site.showPublicResults)
 	routes.HandleFunc("/", site.showNotFound)
 	routes.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	routes.HandleFunc("GET "+auth.LoginPath, parts.Login.BeginLogin)
@@ -97,9 +99,20 @@ func (site *site) memberRoutes() http.Handler {
 	return routes
 }
 
-// showStart shows the page for people who have not logged in.
-func (site *site) showStart(response http.ResponseWriter, _ *http.Request) {
-	site.show(response, http.StatusOK, pageStart, pageData{Title: "Welcome"})
+// enterSite handles the bare address of the site. It leads to the home page, which
+// sends anyone not logged in straight to the login. People returning from a logout
+// are the exception: campus login might otherwise log them in again at once.
+func enterSite(response http.ResponseWriter, request *http.Request) {
+	destination := auth.HomePath
+	if request.URL.Query().Get("state") == auth.AfterLogoutState {
+		destination = auth.LoggedOutPath
+	}
+	http.Redirect(response, request, destination, http.StatusSeeOther)
+}
+
+// showLoggedOut confirms a logout.
+func (site *site) showLoggedOut(response http.ResponseWriter, _ *http.Request) {
+	site.show(response, http.StatusOK, pageLoggedOut, pageData{Title: "Logged out"})
 }
 
 // showNotFound answers requests for addresses that do not exist.

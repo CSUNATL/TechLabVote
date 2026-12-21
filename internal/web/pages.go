@@ -13,12 +13,13 @@ import (
 
 // Names of the page templates, without the ".html" ending.
 const (
-	pageStart   = "start"
-	pageMessage = "message"
-	pageHome    = "home"
-	pageUsers   = "users"
-	pageIssue   = "issue"
-	pageAudit   = "audit"
+	pageLoggedOut = "loggedout"
+	pageResults   = "results"
+	pageMessage   = "message"
+	pageHome      = "home"
+	pageUsers     = "users"
+	pageIssue     = "issue"
+	pageAudit     = "audit"
 )
 
 // visitor is the logged-in person as pages and handlers see them.
@@ -46,7 +47,7 @@ type pageSet map[string]*template.Template
 // template stops the program at startup.
 func loadPages(files fs.FS) (pageSet, error) {
 	pages := make(pageSet)
-	for _, name := range []string{pageStart, pageMessage, pageHome, pageUsers, pageIssue, pageAudit} {
+	for _, name := range []string{pageLoggedOut, pageResults, pageMessage, pageHome, pageUsers, pageIssue, pageAudit} {
 		page, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("load page %s: %w", name, err)

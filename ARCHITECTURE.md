@@ -14,7 +14,7 @@ The server is split into two surfaces that must never share state about a reques
 |---|---|---|---|
 | Authenticated | `/u/` and `/auth/` | Yes (session cookie) | Login, administration, credential issuance, results |
 | Anonymous | `/anon/` | No | Ballot submission, ballot change |
-| Public | `/public/` and `/` | No | Results of closed or archived issues tagged `public`, visible without login |
+| Public | `/results` | No | Results of closed or archived issues tagged `public`, visible without login |
 
 The session cookie is scoped with `Path=/u`, so the browser does not send it to `/anon/`. The anonymous handlers also reject any request that carries a cookie or an `Authorization` header, so a client bug fails loudly instead of silently linking a voter.
 
@@ -138,7 +138,7 @@ A JSON file downloaded by the voter containing: issue identifier, ballot key pai
 - Sessions are held in server memory, keyed by a random 256-bit identifier. A restart logs everyone out; nothing about sessions reaches disk. A session ends after 30 minutes idle or 8 hours in total.
 - Cookie: `__Secure-session`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/u`. `Lax` is required so the cookie survives the redirect back from Keycloak.
 - Every state-changing authenticated request carries a per-session anti-forgery token.
-- Logout ends this application's session, then the login at Keycloak (AUTH-8). `https://vote.techlab.csun.edu/` must be registered on the client as a valid post-logout redirect URI. Whether campus login also ends depends on the realm's `csun` identity provider settings.
+- Logout ends this application's session, then the login at Keycloak (AUTH-8). `https://vote.techlab.csun.edu/` must be registered on the client as a valid post-logout redirect URI. Keycloak returns there with `state=logged-out`, which leads to a logged-out page instead of straight back to the login. Whether campus login also ends depends on the realm's `csun` identity provider settings.
 - The root admin is recognised by comparing the session email with `ROOT_ADMIN_EMAIL` on every authorisation check, so no data-file edit can demote them.
 
 ---

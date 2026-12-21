@@ -28,7 +28,7 @@ Everything marked **[D]** in `REQUIREMENTS.md`. In brief:
 - Voters can be added until the issue is first closed, never removed once voting has started. A site user cannot be removed while a voter on a non-archived issue.
 - Close, reopen, archive. Managers may archive their own issue. Archived issues and results are retained.
 - Results are counts only. The ballot list is never published.
-- Non-public results: voters, managers, and admins of that issue only. Public results: anyone visiting the site, no login.
+- Non-public results: voters, managers, and admins of that issue only. Public results: anyone, at `/results`, no login. The bare address leads straight to the login.
 - All administrator and manager actions are audited.
 - At archive, the issuance record, the individual ballots, and the signing key are deleted; counts, text, and lists are kept indefinitely, as is the audit log.
 - Backups: built-in subcommand, nightly, 14-day retention, omit the open issue's issuance record and ballots, never include `.env`. No host snapshots while an issue is open. Encryption key escrowed off-host with two holders.
@@ -179,4 +179,4 @@ Each step is testable alone. Progress is in section 1.
 
 - `https://sso.techlab.csun.edu` is Keycloak.
 - `https://sso.techlab.csun.edu/realms/lab/.well-known/openid-configuration` returns a valid discovery document with issuer `https://sso.techlab.csun.edu/realms/lab`.
-- Not verified: that a client for this application exists in the realm, or that the realm puts `email` in the ID token.
+- Verified 2026-12-21: the client exists and login works, so the realm supplies `email`. PKCE is required, only the exact callback address is accepted, and login is passed to an identity provider named `csun`.

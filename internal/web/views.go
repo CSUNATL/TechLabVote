@@ -95,6 +95,28 @@ func (site *site) showIssue(response http.ResponseWriter, request *http.Request,
 	site.show(response, http.StatusOK, pageIssue, pageData{Title: "Issue " + shown.ID, Visitor: &visitor, Content: content})
 }
 
+// publicResult is what the public may know about an issue. It is a separate type,
+// so that voter and manager lists cannot reach the public page by mistake.
+type publicResult struct {
+	ID      string
+	Text    string
+	Options []string
+}
+
+// showPublicResults shows issues whose results are public to anyone, without a
+// login, newest first (RES-5). An issue disappears from it while reopened.
+func (site *site) showPublicResults(response http.ResponseWriter, _ *http.Request) {
+	var results []publicResult
+	for _, existing := range site.Issues.All() {
+		finished := existing.State == issue.StateClosed || existing.State == issue.StateArchived
+		if existing.ResultsPublic && finished {
+			results = append(results, publicResult{existing.ID, existing.Text, existing.Options})
+		}
+	}
+	slices.Reverse(results)
+	site.show(response, http.StatusOK, pageResults, pageData{Title: "Public results", Content: results})
+}
+
 // showSiteAudit shows the whole audit log to administrators (AUD-3).
 func (site *site) showSiteAudit(response http.ResponseWriter, _ *http.Request, visitor visitor) {
 	if !visitor.MayAdministerSite() {

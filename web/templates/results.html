@@ -1,0 +1,12 @@
+{{define "content"}}
+{{range .Content}}
+<section>
+<h2>Issue {{.ID}}</h2>
+<div class="wording">{{.Text}}</div>
+<ol>{{range .Options}}<li>{{.}}</li>{{end}}</ol>
+<p class="note">Vote counts are not available yet in this version.</p>
+</section>
+{{else}}
+<p>There are no public results at present.</p>
+{{end}}
+{{end}}

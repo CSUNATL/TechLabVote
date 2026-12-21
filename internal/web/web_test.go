@@ -220,10 +220,65 @@ func (site *testSite) createIssue(t *testing.T, rootBrowser *browser) {
 	rootBrowser.mustPost("/u/issues/1/voters/add", url.Values{"emails": {bob}})
 }
 
-func TestStartPageOffersLogin(t *testing.T) {
+// TestBareAddressLeadsToLogin follows the redirects of someone not logged in.
+func TestBareAddressLeadsToLogin(t *testing.T) {
 	site := newTestSite(t)
-	page := site.newBrowser(t).get("/")
-	expectContains(t, page, auth.LoginPath)
+	person := site.newBrowser(t)
+	if first := person.get("/"); first.location != auth.HomePath {
+		t.Fatalf("/ led to %q", first.location)
+	}
+	if second := person.get(auth.HomePath); second.location != auth.LoginPath {
+		t.Errorf("home led to %q", second.location)
+	}
+	if third := person.get(auth.LoginPath); !strings.HasPrefix(third.location, site.keycloak.Server.URL) {
+		t.Errorf("login led to %q", third.location)
+	}
+}
+
+// TestReturnFromLogoutDoesNotLogInAgain uses the address to which Keycloak returns.
+func TestReturnFromLogoutDoesNotLogInAgain(t *testing.T) {
+	site := newTestSite(t)
+	person := site.newBrowser(t)
+	if back := person.get("/?state=" + auth.AfterLogoutState); back.location != auth.LoggedOutPath {
+		t.Fatalf("led to %q", back.location)
+	}
+	expectContains(t, person.get(auth.LoggedOutPath), "You are logged out", auth.LoginPath)
+}
+
+// TestPublicResults follows one issue through its states as seen without a login.
+func TestPublicResults(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	site.createIssue(t, admin)
+	public := site.newBrowser(t)
+	expectShown := func(moment string, expected bool) {
+		t.Helper()
+		page := public.get("/results")
+		if page.status != http.StatusOK || strings.Contains(page.body, "paint") != expected {
+			t.Errorf("%s: status %d, issue shown must be %t", moment, page.status, expected)
+		}
+		expectLacks(t, page, root, alice, bob)
+	}
+
+	expectShown("draft", false)
+	admin.mustPost("/u/issues/1/open", nil)
+	admin.mustPost("/u/issues/1/make-public", nil)
+	expectShown("open and public", false)
+	admin.mustPost("/u/issues/1/close", nil)
+	expectShown("closed and public", true)
+	admin.mustPost("/u/issues/1/make-private", nil)
+	expectShown("closed and private", false)
+	admin.mustPost("/u/issues/1/make-public", nil)
+	admin.mustPost("/u/issues/1/reopen", nil)
+	expectShown("reopened", false)
+	admin.mustPost("/u/issues/1/close", nil)
+	admin.mustPost("/u/issues/1/archive", nil)
+	expectShown("archived and public", true)
+}
+
+func TestResponsesCarrySecurityHeaders(t *testing.T) {
+	site := newTestSite(t)
+	page := site.newBrowser(t).get("/results")
 	for _, name := range []string{"Content-Security-Policy", "Strict-Transport-Security", "Referrer-Policy", "X-Content-Type-Options"} {
 		if page.header.Get(name) == "" {
 			t.Errorf("header %s is missing", name)
@@ -380,7 +435,8 @@ func TestEveryPageShowsVersion(t *testing.T) {
 	admin := site.logIn(t, root)
 	site.createIssue(t, admin)
 	pages := map[string]result{
-		"start":           site.newBrowser(t).get("/"),
+		"logged out":      site.newBrowser(t).get(auth.LoggedOutPath),
+		"results":         site.newBrowser(t).get("/results"),
 		"not found":       site.newBrowser(t).get("/nonexistent"),
 		"refused login":   site.newBrowser(t).get(auth.CallbackPath),
 		"home":            admin.get("/u/"),

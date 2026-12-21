@@ -25,8 +25,13 @@ const (
 	CallbackPath = "/auth/callback"
 	// HomePath is where a person arrives after logging in.
 	HomePath = "/u/"
-	// LoggedOutPath is where a person arrives after logging out.
-	LoggedOutPath = "/"
+	// AfterLogoutPath is where Keycloak returns a person after logging out. It must
+	// be registered there. The address then has AfterLogoutState as its "state", so
+	// that this arrival can be told from an ordinary visit.
+	AfterLogoutPath  = "/"
+	AfterLogoutState = "logged-out"
+	// LoggedOutPath is the page that confirms the logout.
+	LoggedOutPath = "/logged-out"
 )
 
 const (
@@ -41,8 +46,8 @@ const (
 type Authenticator struct {
 	keycloak *keycloakClient
 	sessions *sessionTable
-	// loggedOutURL is the full address of LoggedOutPath, for Keycloak's use.
-	loggedOutURL string
+	// afterLogoutURL is the full address of AfterLogoutPath, for Keycloak's use.
+	afterLogoutURL string
 	// ShowMessage sends a page with a title and one sentence. It is plain text
 	// unless replaced, which must happen before the first request.
 	ShowMessage func(response http.ResponseWriter, status int, title, message string)
@@ -55,11 +60,11 @@ type Authenticator struct {
 func New(settings config.OIDCConfig, publicHostname string, logger *slog.Logger) *Authenticator {
 	siteURL := "https://" + publicHostname
 	return &Authenticator{
-		keycloak:     newKeycloakClient(settings, siteURL+CallbackPath),
-		sessions:     newSessionTable(),
-		loggedOutURL: siteURL + LoggedOutPath,
-		ShowMessage:  showPlainMessage,
-		logger:       logger,
+		keycloak:       newKeycloakClient(settings, siteURL+CallbackPath),
+		sessions:       newSessionTable(),
+		afterLogoutURL: siteURL + AfterLogoutPath,
+		ShowMessage:    showPlainMessage,
+		logger:         logger,
 	}
 }
 
@@ -120,7 +125,7 @@ func (authenticator *Authenticator) CompleteLogin(response http.ResponseWriter, 
 // refuseLogin logs why a login failed and shows the person a general message.
 func (authenticator *Authenticator) refuseLogin(response http.ResponseWriter, reason string) {
 	authenticator.logger.Warn("login refused", "reason", reason)
-	authenticator.ShowMessage(response, http.StatusForbidden, "Login not completed", "Please return to the start page and log in again.")
+	authenticator.ShowMessage(response, http.StatusForbidden, "Login not completed", "Please try to log in again.")
 }
 
 // Logout ends the current session and then the person's login at Keycloak, so that
@@ -136,7 +141,7 @@ func (authenticator *Authenticator) Logout(response http.ResponseWriter, request
 	idToken := authenticator.sessions.end(cookie.Value)
 	clearSessionCookie(response)
 
-	logoutURL, err := authenticator.keycloak.logoutURL(idToken, authenticator.loggedOutURL)
+	logoutURL, err := authenticator.keycloak.logoutURL(idToken, authenticator.afterLogoutURL)
 	if err != nil {
 		authenticator.logger.Error("login at Keycloak could not be ended", "reason", err)
 		authenticator.ShowMessage(response, http.StatusServiceUnavailable, "Partly logged out",

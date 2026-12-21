@@ -293,8 +293,11 @@ func TestLogoutEndsSession(t *testing.T) {
 	if destination.Query().Get("id_token_hint") == "" {
 		t.Error("Keycloak was not told which login to end")
 	}
-	if address := destination.Query().Get("post_logout_redirect_uri"); address != site.server.URL+LoggedOutPath {
+	if address := destination.Query().Get("post_logout_redirect_uri"); address != site.server.URL+AfterLogoutPath {
 		t.Errorf("Keycloak would return the browser to %q", address)
+	}
+	if state := destination.Query().Get("state"); state != AfterLogoutState {
+		t.Errorf("Keycloak would return the state %q", state)
 	}
 	if remaining := len(site.authenticator.sessions.sessions); remaining != 0 {
 		t.Errorf("%d sessions remain on the server", remaining)

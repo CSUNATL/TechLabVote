@@ -53,7 +53,7 @@
 <section>
 <h2>Who sees the results</h2>
 {{if $issue.ResultsPublic}}
-<p>Anyone visiting the site, once voting is closed.</p>
+<p>Anyone, without logging in, at <a href="/results">{{.Content.SiteURL}}results</a> once voting is closed.</p>
 <form method="post" action="{{$address}}/make-private">{{template "token" $visitor}}<button>Limit to voters, managers, and administrators</button></form>
 {{else}}
 <p>Only this issue's voters and managers, and administrators, once voting is closed.</p>

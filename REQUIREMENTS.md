@@ -22,6 +22,7 @@ Markers:
 | AUTH-5 [D] | `.env` names one initial user (the *root admin*). On first login that user is marked administrator. |
 | AUTH-7 [D] | The root admin is always a site user and administrator by configuration; their user record is created at first login. They are a voter only where listed. |
 | AUTH-8 [D] | Logging out also ends the person's login at Keycloak, so that the next user of a shared computer cannot log in as them. |
+| AUTH-9 [D] | Anyone not logged in who visits the site's bare address is sent straight to the login. Only `/results`, the logged-out page, and error pages are shown without a login. |
 | AUTH-6 [D] | An SSO-authenticated person who is not entitled to an issue sees an access-denied page containing no issue details. |
 
 ## 2. Roles
@@ -95,7 +96,7 @@ All roles are subsets of the site user list.
 | RES-2 [D] | The report shows the count per option only. No percentages, no pass/fail threshold. |
 | RES-3 [D] | If an issue is not tagged `public`, only its voters, its managers, and administrators can see its results. |
 | RES-4 [D] | An issue's results can be tagged `public`. |
-| RES-5 [D] | Results of a public issue, once closed or archived, are visible to anyone visiting the site, with no login. |
+| RES-5 [D] | Results of a public issue, once closed or archived, are visible to anyone at `/results`, with no login. |
 
 ## 7. Storage
 

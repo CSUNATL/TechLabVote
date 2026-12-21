@@ -99,7 +99,7 @@ func (client *keycloakClient) identify(ctx context.Context, attempt loginAttempt
 
 // logoutURL returns the Keycloak address that ends the person's login there and
 // then sends the browser to returnURL, which must be registered in Keycloak as a
-// post-logout redirect address. The ID token shows Keycloak which login to end, so
+// post-logout redirect address. Keycloak adds AfterLogoutState to it. The ID token shows Keycloak which login to end, so
 // that it need not ask the person to confirm.
 func (client *keycloakClient) logoutURL(idToken, returnURL string) (string, error) {
 	provider, err := client.discover()
@@ -115,7 +115,11 @@ func (client *keycloakClient) logoutURL(idToken, returnURL string) (string, erro
 	if endpoints.EndSession == "" {
 		return "", errors.New("Keycloak does not offer logout")
 	}
-	parameters := url.Values{"id_token_hint": {idToken}, "post_logout_redirect_uri": {returnURL}}
+	parameters := url.Values{
+		"id_token_hint":            {idToken},
+		"post_logout_redirect_uri": {returnURL},
+		"state":                    {AfterLogoutState},
+	}
 	return endpoints.EndSession + "?" + parameters.Encode(), nil
 }
 
