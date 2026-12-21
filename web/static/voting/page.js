@@ -18,7 +18,7 @@ const buttons = panel.querySelectorAll("button");
 
 // howToChange tells voters where a vote can be changed, since only the ballot key
 // can change it.
-const howToChange = "You can change it until voting closes from this browser or if you restore the ballot key file.";
+const howToChange = "You can change it until voting closes from this browser or if you restore the ballot access key file.";
 
 // showBallot brings the page in line with the ballot stored in this browser.
 //
@@ -37,16 +37,16 @@ async function showBallot() {
   keySection.hidden = !hasBallot && !mustRestore;
   saveForm.hidden = !hasBallot;
   restoreForm.hidden = hasBallot;
-  keyStatus.textContent = hasBallot ? "Your ballot key is in this browser." : "There is no ballot key in this browser.";
+  keyStatus.textContent = hasBallot ? "Your ballot access key is in this browser." : "There is no ballot access key in this browser.";
   markCurrentVote(hasBallot ? ballot.option : null);
   if (mustRestore) {
-    return "A vote has already been recorded for you. Restore your ballot key file to see or change your vote.";
+    return "A vote has already been recorded for you. Restore your ballot access key file to see or change your vote.";
   }
   if (!hasBallot) {
     return `Choose an option and submit your vote. ${howToChange}`;
   }
   if (ballot.option === null) {
-    return "Your ballot key is in this browser. Choose an option to cast or change your vote.";
+    return "Your ballot access key is in this browser. Choose an option to cast or change your vote.";
   }
   const chosen = voteForm.querySelector(`input[value="${ballot.option}"]`);
   chosen.checked = true;
@@ -117,7 +117,7 @@ voteForm.addEventListener("submit", (event) => {
   const option = Number(new FormData(voteForm).get("option"));
   perform(status, "Submitting your vote…", async () => {
     await castVote(issue, voter, token, option);
-    return "Your vote was accepted. Save your ballot key file below if you may want to change it from another browser.";
+    return "Your vote was accepted. Save your ballot access key file below if you may want to change it from another browser.";
   });
 });
 
@@ -127,7 +127,7 @@ saveForm.addEventListener("submit", (event) => {
   perform(keyStatus, "Preparing the file…", async () => {
     offerDownload(await exportBallot(issue, voter, passphrase.value), `ballot-key-issue-${issue}.json`);
     passphrase.value = "";
-    return "Your ballot key was saved as a file. Whoever has it can change your vote.";
+    return "Your ballot access key was saved as a file. Whoever has it can change your vote.";
   });
 });
 
@@ -137,12 +137,12 @@ restoreForm.addEventListener("submit", (event) => {
   perform(keyStatus, "Reading the file…", async () => {
     await importBallot(issue, voter, await file.files[0].text(), passphrase.value);
     restoreForm.reset();
-    return "Your ballot key was restored.";
+    return "Your ballot access key was restored.";
   });
 });
 
 forgetButton.addEventListener("click", () => {
-  const question = "Remove your ballot access key from this browser? Your vote still counts, but you can change it only with your ballot key file.";
+  const question = "Remove your ballot access key from this browser? Your vote still counts, but you can change it only with your ballot access key file.";
   if (confirm(question)) {
     perform(keyStatus, "Removing…", async () => {
       await forgetBallot(issue, voter);

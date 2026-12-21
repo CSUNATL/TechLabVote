@@ -111,10 +111,10 @@ export function importBallot(issue, voter, text, passphrase) {
     const contents = await readKeyFile(text, passphrase);
     const signingKey = await fetchSigningKey(issue);
     if (contents.issue !== issue || contents.signingKey !== signingKey) {
-      throw new Error("This ballot key file belongs to a different issue.");
+      throw new Error("This ballot access key file belongs to a different issue.");
     }
     if (typeof contents.credential !== "string" || !(await isKeyPair(contents.privateKey, contents.publicKey))) {
-      throw new Error("This ballot key file is damaged.");
+      throw new Error("This ballot access key file is damaged.");
     }
     const existing = await findBallot(issue, voter);
     if (existing !== null && existing.credential !== undefined) {

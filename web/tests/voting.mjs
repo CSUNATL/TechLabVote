@@ -97,7 +97,7 @@ assert.equal(storage.size, 0);
 // Restoring the file allows a change there, and afterwards in the old browser.
 await assert.rejects(voting.importBallot(issue, first.email, protectedFile, ""), /protected/);
 await assert.rejects(voting.importBallot(issue, first.email, protectedFile, "wrong"), /passphrase is wrong/);
-await assert.rejects(voting.importBallot(issue, first.email, "{}", ""), /not a ballot key file/);
+await assert.rejects(voting.importBallot(issue, first.email, "{}", ""), /not a ballot access key file/);
 await assert.rejects(voting.importBallot("2", first.email, plainFile, ""), Error);
 await voting.importBallot(issue, first.email, protectedFile, "correct horse");
 assert.equal(await optionOf(first), null);

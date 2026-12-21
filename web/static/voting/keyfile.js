@@ -37,19 +37,19 @@ export async function readKeyFile(text, passphrase) {
   try {
     file = JSON.parse(text);
   } catch {
-    throw new Error("This is not a ballot key file.");
+    throw new Error("This is not a ballot access key file.");
   }
   if (file === null || file.format !== formatName) {
-    throw new Error("This is not a ballot key file.");
+    throw new Error("This is not a ballot access key file.");
   }
   if (file.version !== formatVersion) {
-    throw new Error("This ballot key file has an unknown version.");
+    throw new Error("This ballot access key file has an unknown version.");
   }
   if (!file.protected) {
     return file.contents;
   }
   if (passphrase === "") {
-    throw new Error("This ballot key file is protected. Enter its passphrase.");
+    throw new Error("This ballot access key file is protected. Enter its passphrase.");
   }
   return decrypt(file, passphrase);
 }
@@ -70,7 +70,7 @@ async function encrypt(contents, passphrase) {
 
 async function decrypt(file, passphrase) {
   if (!(file.rounds >= 1 && file.rounds <= maximumDerivationRounds)) {
-    throw new Error("This ballot key file is damaged.");
+    throw new Error("This ballot access key file is damaged.");
   }
   try {
     const key = await deriveKey(passphrase, fromBase64(file.salt), file.rounds);
