@@ -29,6 +29,9 @@ type VotingData interface {
 	// Prepare creates what voting needs. It is called before an issue is first
 	// opened, may be slow, and may be repeated.
 	Prepare(issueID string) error
+	// Count returns the votes for each option. It is called when voting is closed,
+	// while no vote can arrive.
+	Count(issueID string, optionCount int) ([]int, error)
 	// Discard deletes everything that is no longer needed once an issue is
 	// archived. It may be repeated.
 	Discard(issueID string) error
@@ -159,6 +162,19 @@ func (registry *Registry) WhileVoting(emailAddress, id string, action func() err
 		}
 		return action()
 	})
+}
+
+// WhileOpen runs action if voting on an issue is open, and keeps it open until
+// action ends. It is for anonymous requests, so it takes no person. The action must
+// not call the registry, which could wait forever.
+func (registry *Registry) WhileOpen(id string, action func(issue Issue) error) error {
+	registry.mutex.RLock()
+	defer registry.mutex.RUnlock()
+	position, found := registry.position(id)
+	if !found || registry.issues[position].State != StateOpen {
+		return ErrWrongState
+	}
+	return action(registry.issues[position].clone())
 }
 
 // position returns where an issue is in the list. The caller must hold the mutex.

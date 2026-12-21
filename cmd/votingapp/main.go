@@ -12,6 +12,7 @@ import (
 
 	"vote.techlab.csun.edu/votingapp/internal/audit"
 	"vote.techlab.csun.edu/votingapp/internal/auth"
+	"vote.techlab.csun.edu/votingapp/internal/ballot"
 	"vote.techlab.csun.edu/votingapp/internal/blind"
 	"vote.techlab.csun.edu/votingapp/internal/config"
 	"vote.techlab.csun.edu/votingapp/internal/credential"
@@ -19,7 +20,9 @@ import (
 	"vote.techlab.csun.edu/votingapp/internal/roles"
 	"vote.techlab.csun.edu/votingapp/internal/serving"
 	"vote.techlab.csun.edu/votingapp/internal/store"
+	"vote.techlab.csun.edu/votingapp/internal/voting"
 	"vote.techlab.csun.edu/votingapp/internal/web"
+	assets "vote.techlab.csun.edu/votingapp/web"
 )
 
 func main() {
@@ -37,6 +40,9 @@ func main() {
 // run loads the configuration and data and serves the site until the process is
 // told to stop.
 func run(environmentFile string, logger *slog.Logger) error {
+	if err := assets.CheckComplete(); err != nil {
+		return err
+	}
 	settings, err := config.Load(environmentFile)
 	if err != nil {
 		return err
@@ -72,7 +78,9 @@ func assemble(settings config.Config, dataStore *store.Store, logger *slog.Logge
 		return nil, err
 	}
 	credentials := credential.NewIssuer(dataStore, blind.GenerateKey)
-	issues, err = issue.OpenRegistry(dataStore, auditLog, directory, credentials)
+	ballots := ballot.NewBox(dataStore)
+	votingData := voting.Data{Credentials: credentials, Ballots: ballots}
+	issues, err = issue.OpenRegistry(dataStore, auditLog, directory, votingData)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +93,7 @@ func assemble(settings config.Config, dataStore *store.Store, logger *slog.Logge
 		Issues:            issues,
 		AuditLog:          auditLog,
 		Credentials:       credentials,
+		Ballots:           ballots,
 		Logger:            logger,
 	})
 }

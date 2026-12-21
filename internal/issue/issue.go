@@ -26,8 +26,8 @@ const (
 // minimumOptions is the fewest options that make a choice (ISS-14).
 const minimumOptions = 2
 
-// Issue is one question put to a vote. It must never hold anything about ballots
-// or about who has voted: managers can see everything in it.
+// Issue is one question put to a vote. Managers can see everything in it, so it
+// must never hold individual ballots or who has voted, nor counts while it is open.
 type Issue struct {
 	// ID is the issue's number, counting from 1 in order of creation.
 	ID   string `json:"id"`
@@ -39,6 +39,9 @@ type Issue struct {
 	// ClosedBefore becomes true at the first close and stays true. Since results
 	// have then been seen, no voter may be added even after a reopen (ISS-15).
 	ClosedBefore bool `json:"closedBefore"`
+	// Counts are the votes for each option, in the order of Options. They exist only
+	// while the issue is closed or archived.
+	Counts []int `json:"counts,omitempty"`
 	// ResultsPublic lets anyone see the results once the issue is closed.
 	ResultsPublic bool `json:"resultsPublic"`
 	// Managers and Voters are normalised addresses in alphabetical order.
@@ -62,6 +65,7 @@ func (issue Issue) AcceptsNewVoters() bool {
 // clone returns a copy that shares no lists with the original.
 func (issue Issue) clone() Issue {
 	issue.Options = slices.Clone(issue.Options)
+	issue.Counts = slices.Clone(issue.Counts)
 	issue.Managers = slices.Clone(issue.Managers)
 	issue.Voters = slices.Clone(issue.Voters)
 	return issue

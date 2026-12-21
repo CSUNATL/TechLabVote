@@ -1,0 +1,203 @@
+// Package ballot accepts, replaces, and counts anonymous ballots.
+//
+// This is the side of voting that must never learn who people are. It must not
+// import the packages that deal with identity, and nothing it stores or returns
+// may say when a ballot arrived or in which order (ANON-14).
+package ballot
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"math/big"
+	"sync"
+
+	"vote.techlab.csun.edu/votingapp/internal/blind"
+	"vote.techlab.csun.edu/votingapp/internal/store"
+)
+
+// signatureLength is the size of a ballot signature: two numbers of 32 bytes, the
+// form in which browsers produce it.
+const signatureLength = 64
+
+// ErrInvalid covers every ballot that is not genuine or not well formed.
+var ErrInvalid = errors.New("the ballot is not valid for this issue")
+
+// StaleCounterError means that a newer version of the same ballot is stored. It is
+// returned only for ballots signed by the owner's key. An owner who restored an
+// older key file learns from it how to continue.
+type StaleCounterError struct {
+	// Stored is the counter of the stored version. The next must be higher.
+	Stored uint64
+}
+
+func (stale StaleCounterError) Error() string {
+	return "a newer version of this ballot is already stored"
+}
+
+// Submission is a ballot as sent by a voter's browser.
+type Submission struct {
+	// BallotKey is the public half of the voter's P-256 ballot key, in PKIX form.
+	BallotKey []byte `json:"ballotKey"`
+	// Credential is the issue's signature over BallotKey. It shows that the ballot
+	// belongs to some voter on the issue, without showing to whom.
+	Credential []byte `json:"credential"`
+	// Option is the position of the chosen option, counting from 1.
+	Option int `json:"option"`
+	// Counter increases with every change, so that an old ballot cannot be sent
+	// again to undo a newer one.
+	Counter uint64 `json:"counter"`
+	// Signature is the ballot key's signature over signedText.
+	Signature []byte `json:"signature"`
+}
+
+// storedBallot is the current version of one ballot.
+type storedBallot struct {
+	Option  int    `json:"option"`
+	Counter uint64 `json:"counter"`
+}
+
+// Box holds the ballots of all issues. Its methods may be called concurrently.
+type Box struct {
+	store *store.Store
+
+	mutex sync.Mutex
+	// loaded holds, for each issue used since the program started, the ballots by
+	// identifier. It changes only after the store has.
+	loaded map[string]map[string]storedBallot
+}
+
+// NewBox returns the ballot box kept in the given store.
+func NewBox(dataStore *store.Store) *Box {
+	return &Box{store: dataStore, loaded: make(map[string]map[string]storedBallot)}
+}
+
+// ballotsName returns where an issue's ballots are stored. They share one file,
+// since separate files would each show when their ballot arrived.
+func ballotsName(issueID string) string { return "issues/" + issueID + "/ballots.json" }
+
+// Cast stores a ballot, or replaces the earlier version cast with the same key.
+// The caller must keep the issue open until Cast returns. The key is the issue's
+// public signing key, and optionCount the number of options.
+//
+// When Cast returns nil the ballot is on disk.
+func (box *Box) Cast(issueID string, issueKey *rsa.PublicKey, optionCount int, submission Submission) error {
+	// Forgeries are refused here, before any lock is taken or file is read.
+	if err := submission.verify(issueID, issueKey, optionCount); err != nil {
+		return err
+	}
+
+	box.mutex.Lock()
+	defer box.mutex.Unlock()
+	ballots, err := box.load(issueID)
+	if err != nil {
+		return err
+	}
+	identifier := submission.identifier()
+	if earlier, exists := ballots[identifier]; exists && submission.Counter <= earlier.Counter {
+		return StaleCounterError{Stored: earlier.Counter}
+	}
+
+	changed := maps.Clone(ballots)
+	changed[identifier] = storedBallot{Option: submission.Option, Counter: submission.Counter}
+	// Maps are stored in order of identifier, which is random, so the file does not
+	// show the order of arrival.
+	if err := box.store.WriteJSON(ballotsName(issueID), changed); err != nil {
+		return err
+	}
+	box.loaded[issueID] = changed
+	return nil
+}
+
+// Count returns the number of ballots for each option, in order of position. The
+// caller must make sure that voting is closed, as nobody may see a tally before.
+func (box *Box) Count(issueID string, optionCount int) ([]int, error) {
+	box.mutex.Lock()
+	defer box.mutex.Unlock()
+	ballots, err := box.load(issueID)
+	if err != nil {
+		return nil, err
+	}
+	counts := make([]int, optionCount)
+	for _, ballot := range ballots {
+		if ballot.Option < 1 || ballot.Option > optionCount {
+			return nil, fmt.Errorf("issue %s: a stored ballot names option %d of %d", issueID, ballot.Option, optionCount)
+		}
+		counts[ballot.Option-1]++
+	}
+	return counts, nil
+}
+
+// Discard deletes an issue's ballots (STOR-4). It is meant for archived issues,
+// whose counts are kept elsewhere, and may be repeated.
+func (box *Box) Discard(issueID string) error {
+	box.mutex.Lock()
+	defer box.mutex.Unlock()
+	delete(box.loaded, issueID)
+	return box.store.Delete(ballotsName(issueID))
+}
+
+// load returns an issue's ballots, reading them from the store on first use. The
+// caller must hold the mutex and must not change the map.
+func (box *Box) load(issueID string) (map[string]storedBallot, error) {
+	if ballots, loaded := box.loaded[issueID]; loaded {
+		return ballots, nil
+	}
+	ballots := make(map[string]storedBallot)
+	err := box.store.ReadJSON(ballotsName(issueID), &ballots)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	box.loaded[issueID] = ballots
+	return ballots, nil
+}
+
+// verify returns ErrInvalid unless the ballot names an existing option, belongs to
+// some voter on the issue, and was signed by that voter's ballot key.
+func (submission Submission) verify(issueID string, issueKey *rsa.PublicKey, optionCount int) error {
+	if submission.Option < 1 || submission.Option > optionCount || submission.Counter < 1 {
+		return ErrInvalid
+	}
+	if blind.Verify(issueKey, submission.BallotKey, submission.Credential) != nil {
+		return ErrInvalid
+	}
+	if !submission.hasValidSignature(issueID) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// hasValidSignature reports whether the ballot key signed this ballot.
+func (submission Submission) hasValidSignature(issueID string) bool {
+	parsed, err := x509.ParsePKIXPublicKey(submission.BallotKey)
+	if err != nil {
+		return false
+	}
+	key, isECDSA := parsed.(*ecdsa.PublicKey)
+	if !isECDSA || key.Curve != elliptic.P256() || len(submission.Signature) != signatureLength {
+		return false
+	}
+	digest := sha256.Sum256([]byte(signedText(issueID, submission.Option, submission.Counter)))
+	r := new(big.Int).SetBytes(submission.Signature[:signatureLength/2])
+	s := new(big.Int).SetBytes(submission.Signature[signatureLength/2:])
+	return ecdsa.Verify(key, digest[:], r, s)
+}
+
+// signedText is what the ballot key signs. web/static/voting/ballotkey.js must
+// produce the same text. It names its purpose and the issue, so that a signature
+// cannot be used for anything else.
+func signedText(issueID string, option int, counter uint64) string {
+	return fmt.Sprintf("TechLab Vote ballot, version 1\nissue %s\noption %d\ncounter %d", issueID, option, counter)
+}
+
+// identifier returns the name under which a ballot is stored.
+func (submission Submission) identifier() string {
+	hash := sha256.Sum256(submission.BallotKey)
+	return hex.EncodeToString(hash[:])
+}

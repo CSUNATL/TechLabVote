@@ -84,17 +84,27 @@ func (registry *Registry) Open(actor, id string) error {
 	})
 }
 
-// Close ends voting, which makes the results visible.
+// Close ends voting and counts the votes, which makes the results visible. If the
+// votes cannot be counted, voting stays open.
 func (registry *Registry) Close(actor, id string) error {
 	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		if err := issue.moveState(StateOpen, StateClosed); err != nil {
+			return audit.Event{}, err
+		}
 		issue.ClosedBefore = true
-		return audit.Event{Action: audit.ActionCloseIssue}, issue.moveState(StateOpen, StateClosed)
+		var err error
+		if issue.Counts, err = registry.votingData.Count(id, len(issue.Options)); err != nil {
+			return audit.Event{}, fmt.Errorf("count votes: %w", err)
+		}
+		return audit.Event{Action: audit.ActionCloseIssue}, nil
 	})
 }
 
-// Reopen resumes voting on a closed issue, keeping the votes already cast.
+// Reopen resumes voting on a closed issue, keeping the votes already cast. The
+// counts are removed, as nobody may see a tally while voting is open (ANON-4).
 func (registry *Registry) Reopen(actor, id string) error {
 	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		issue.Counts = nil
 		return audit.Event{Action: audit.ActionReopenIssue}, issue.moveState(StateClosed, StateOpen)
 	})
 }

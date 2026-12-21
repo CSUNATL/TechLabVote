@@ -50,6 +50,15 @@ func (fake *fakeVotingData) Prepare(issueID string) error {
 	return fake.failure
 }
 
+// Count reports one more vote for each option than for the one before.
+func (fake *fakeVotingData) Count(_ string, optionCount int) ([]int, error) {
+	counts := make([]int, optionCount)
+	for position := range counts {
+		counts[position] = position
+	}
+	return counts, fake.failure
+}
+
 func (fake *fakeVotingData) Discard(issueID string) error {
 	if fake.failure == nil {
 		delete(fake.prepared, issueID)
@@ -502,4 +511,40 @@ func TestWhileVotingAdmitsOnlyVotersWhileOpen(t *testing.T) {
 		}
 	}
 	expectError(t, "absent issue", site.WhileVoting(bob, "9", func() error { return nil }), ErrNotPermitted)
+}
+
+func TestCountsExistOnlyWhileVotingIsClosed(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateOpen)
+	expectCounts := func(moment string, expected ...int) {
+		t.Helper()
+		if counts := site.mustFind(t, id).Counts; !slices.Equal(counts, expected) {
+			t.Errorf("%s: counts = %v, expected %v", moment, counts, expected)
+		}
+	}
+	expectCounts("open")
+	site.voting.failure = errors.New("test failure")
+	if site.Close(alice, id) == nil || site.mustFind(t, id).State != StateOpen {
+		t.Error("the issue was closed although the votes could not be counted")
+	}
+	site.voting.failure = nil
+	must(t, site.Close(alice, id))
+	expectCounts("closed", 0, 1)
+	must(t, site.Reopen(alice, id))
+	expectCounts("reopened")
+	must(t, site.Close(alice, id))
+	must(t, site.Archive(alice, id))
+	expectCounts("archived", 0, 1)
+}
+
+func TestWhileOpenAdmitsOnlyOpenIssues(t *testing.T) {
+	for _, state := range []State{StateDraft, StateOpen, StateClosed, StateArchived} {
+		site := newTestSite(t)
+		id := site.issueIn(t, state)
+		ran := false
+		err := site.WhileOpen(id, func(Issue) error { ran = true; return nil })
+		if ran != (state == StateOpen) || (err == nil) != ran {
+			t.Errorf("%s: action ran: %t, error %v", state, ran, err)
+		}
+	}
 }

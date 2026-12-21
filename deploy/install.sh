@@ -25,10 +25,7 @@ fi
 
 go vet ./...
 go test ./...
-# Without cgo and local paths, anyone building this commit with the same Go version
-# gets an identical program.
-CGO_ENABLED=0 go build -trimpath -buildvcs=true \
-    -ldflags "-X vote.techlab.csun.edu/votingapp/internal/version.branch=$branch" -o "$build_directory/votingapp" ./cmd/votingapp
+deploy/build.sh "$build_directory/votingapp"
 
 sudo install -o root -g root -m 0755 "$build_directory/votingapp" /usr/local/bin/votingapp
 sudo install -o root -g root -m 0644 deploy/votingapp.service /etc/systemd/system/votingapp.service

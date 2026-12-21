@@ -1,0 +1,98 @@
+// Connects the voting form on an issue's page to voter.js.
+
+import { castVote, exportBallot, findBallot, forgetBallot, importBallot } from "./voter.js";
+
+const panel = document.getElementById("voting");
+const { issue, voter, token } = panel.dataset;
+const status = document.getElementById("voting-status");
+const voteForm = document.getElementById("vote-form");
+const saveForm = document.getElementById("save-form");
+const restoreForm = document.getElementById("restore-form");
+const forgetButton = document.getElementById("forget-ballot");
+const buttons = panel.querySelectorAll("button");
+
+// showBallot brings the page in line with the ballot stored in this browser.
+async function showBallot() {
+  const ballot = await findBallot(issue, voter);
+  const hasBallot = ballot !== null && ballot.credential !== undefined;
+  saveForm.hidden = !hasBallot;
+  forgetButton.hidden = !hasBallot;
+  restoreForm.hidden = hasBallot;
+  if (!hasBallot) {
+    return "Choose an option and submit your vote. You can change it until voting closes.";
+  }
+  if (ballot.option === null) {
+    return "Your ballot key is in this browser. Choose an option to cast or change your vote.";
+  }
+  const chosen = voteForm.querySelector(`input[value="${ballot.option}"]`);
+  chosen.checked = true;
+  const text = chosen.closest("label").textContent.trim();
+  return `This browser last voted for: ${text}. You can change your vote until voting closes.`;
+}
+
+// perform runs an action with the buttons disabled and reports how it went.
+async function perform(progress, action) {
+  buttons.forEach((button) => { button.disabled = true; });
+  status.textContent = progress;
+  try {
+    const outcome = await action();
+    status.textContent = [outcome, await showBallot()].filter(Boolean).join(" ");
+  } catch (problem) {
+    status.textContent = `Not done: ${problem.message}`;
+  } finally {
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
+
+// offerDownload saves text as a file on the voter's computer.
+function offerDownload(text, name) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  link.download = name;
+  link.click();
+  // Released later, since the browser may still be reading it.
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+voteForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const option = Number(new FormData(voteForm).get("option"));
+  perform("Submitting your vote…", async () => {
+    await castVote(issue, voter, token, option);
+    return "Your vote was accepted. Save your ballot key below if you may want to change it from another browser.";
+  });
+});
+
+saveForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const passphrase = saveForm.elements.passphrase;
+  perform("Preparing the file…", async () => {
+    offerDownload(await exportBallot(issue, voter, passphrase.value), `ballot-key-issue-${issue}.json`);
+    passphrase.value = "";
+    return "Your ballot key was saved as a file. Whoever has it can change your vote.";
+  });
+});
+
+restoreForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const { file, passphrase } = restoreForm.elements;
+  perform("Reading the file…", async () => {
+    await importBallot(issue, voter, await file.files[0].text(), passphrase.value);
+    restoreForm.reset();
+    return "Your ballot key was restored.";
+  });
+});
+
+forgetButton.addEventListener("click", () => {
+  const question = "Remove your ballot from this browser? Your vote still counts, but you can change it only with your ballot key file.";
+  if (confirm(question)) {
+    perform("Removing…", async () => {
+      await forgetBallot(issue, voter);
+      voteForm.reset();
+      return "Your ballot was removed from this browser.";
+    });
+  }
+});
+
+panel.hidden = false;
+perform("Loading…", async () => "");

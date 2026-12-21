@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,11 +20,13 @@ import (
 	"vote.techlab.csun.edu/votingapp/internal/audit"
 	"vote.techlab.csun.edu/votingapp/internal/auth"
 	"vote.techlab.csun.edu/votingapp/internal/auth/keycloaktest"
+	"vote.techlab.csun.edu/votingapp/internal/ballot"
 	"vote.techlab.csun.edu/votingapp/internal/config"
 	"vote.techlab.csun.edu/votingapp/internal/credential"
 	"vote.techlab.csun.edu/votingapp/internal/issue"
 	"vote.techlab.csun.edu/votingapp/internal/roles"
 	"vote.techlab.csun.edu/votingapp/internal/store"
+	"vote.techlab.csun.edu/votingapp/internal/voting"
 )
 
 const (
@@ -77,7 +78,8 @@ func newTestSite(t *testing.T) *testSite {
 	directory, err := roles.OpenDirectory(dataStore, auditLog, root, isActiveVoter)
 	must(t, err)
 	credentials := credential.NewIssuer(dataStore, testSigningKey)
-	issues, err = issue.OpenRegistry(dataStore, auditLog, directory, credentials)
+	ballots := ballot.NewBox(dataStore)
+	issues, err = issue.OpenRegistry(dataStore, auditLog, directory, voting.Data{Credentials: credentials, Ballots: ballots})
 	must(t, err)
 	_, err = directory.AddUsers(root, []string{alice, bob})
 	must(t, err)
@@ -91,8 +93,8 @@ func newTestSite(t *testing.T) *testSite {
 	hostname := strings.TrimPrefix(site.server.URL, "https://")
 	site.parts = Parts{
 		PublicHostname: hostname, RootAdministrator: root, Directory: directory, Issues: issues, AuditLog: auditLog,
-		Credentials: credentials,
-		Login:       auth.New(loginSettings(t, site.keycloak.Server.URL), hostname, logger), Logger: logger,
+		Credentials: credentials, Ballots: ballots,
+		Login: auth.New(loginSettings(t, site.keycloak.Server.URL), hostname, logger), Logger: logger,
 	}
 	handler, err = New(site.parts)
 	must(t, err)
@@ -471,9 +473,14 @@ func TestVotersSeeOptionsInRandomOrder(t *testing.T) {
 	seenFirst := make(map[string]bool)
 	for range 50 {
 		reordered := shuffled(original)
-		seenFirst[reordered[0]] = true
-		if sorted := slices.Sorted(slices.Values(reordered)); !slices.Equal(sorted, original) {
+		seenFirst[reordered[0].Text] = true
+		if len(reordered) != len(original) {
 			t.Fatalf("options were lost or repeated: %v", reordered)
+		}
+		for _, option := range reordered {
+			if original[option.Position-1] != option.Text {
+				t.Fatalf("option %q has position %d", option.Text, option.Position)
+			}
 		}
 	}
 	if len(seenFirst) != len(original) {
@@ -484,6 +491,6 @@ func TestVotersSeeOptionsInRandomOrder(t *testing.T) {
 	admin := site.logIn(t, root)
 	site.createIssue(t, admin)
 	admin.mustPost("/u/issues/1/open", nil)
-	expectContains(t, site.logIn(t, bob).get("/u/issues/1"), "random order", "<li>Yes</li>", "<li>No</li>")
+	expectContains(t, site.logIn(t, bob).get("/u/issues/1"), "random order", `value="1" required> Yes`, `value="2" required> No`)
 	expectContains(t, admin.get("/u/issues/1"), "<ol><li>Yes</li><li>No</li></ol>")
 }

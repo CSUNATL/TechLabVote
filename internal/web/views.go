@@ -74,9 +74,11 @@ func (site *site) showUsers(response http.ResponseWriter, _ *http.Request, visit
 // issueContent is what an issue's page shows.
 type issueContent struct {
 	Issue issue.Issue
-	// ShuffledOptions are the options in random order, for a visitor who is a voter,
-	// and empty for anyone else.
-	ShuffledOptions []string
+	// VotingOptions are the options in random order, if the visitor may vote now, and
+	// empty otherwise.
+	VotingOptions []votingOption
+	// Results are the counted votes, and empty while there are none to show.
+	Results []countedOption
 	// MayAdminister tells whether to show the lists and controls. Voters must not
 	// see who the other voters are.
 	MayAdminister bool
@@ -97,16 +99,49 @@ func (site *site) showIssue(response http.ResponseWriter, request *http.Request,
 		MayAdminister: visitor.MayAdministerIssue(membership),
 		SiteURL:       "https://" + site.PublicHostname + "/",
 	}
-	if visitor.MayVote(membership) {
-		content.ShuffledOptions = shuffled(shown.Options)
+	if visitor.MayVote(membership) && shown.State == issue.StateOpen {
+		content.VotingOptions = shuffled(shown.Options)
+	}
+	if visitor.MayViewPrivateResults(membership) {
+		content.Results = countedOptions(shown)
 	}
 	site.show(response, http.StatusOK, pageIssue, pageData{Title: "Issue " + shown.ID, Visitor: &visitor, Content: content})
 }
 
+// votingOption is one choice on the voting form.
+type votingOption struct {
+	// Position is the option's place in the original order, counting from 1. It is
+	// what a ballot refers to.
+	Position int
+	Text     string
+}
+
+// countedOption is one line of an issue's results.
+type countedOption struct {
+	Text  string
+	Votes int
+}
+
+// countedOptions returns an issue's results in the original order of the options.
+// It returns nothing if the issue has no counts, as while voting is open.
+func countedOptions(shown issue.Issue) []countedOption {
+	if len(shown.Counts) != len(shown.Options) {
+		return nil
+	}
+	var results []countedOption
+	for index, text := range shown.Options {
+		results = append(results, countedOption{Text: text, Votes: shown.Counts[index]})
+	}
+	return results
+}
+
 // shuffled returns the options in a new random order each time, so that no option
 // gains from being listed first or last (ISS-16).
-func shuffled(options []string) []string {
-	reordered := slices.Clone(options)
+func shuffled(options []string) []votingOption {
+	reordered := make([]votingOption, 0, len(options))
+	for index, text := range options {
+		reordered = append(reordered, votingOption{Position: index + 1, Text: text})
+	}
 	rand.Shuffle(len(reordered), func(first, second int) {
 		reordered[first], reordered[second] = reordered[second], reordered[first]
 	})
@@ -118,7 +153,7 @@ func shuffled(options []string) []string {
 type publicResult struct {
 	ID      string
 	Text    string
-	Options []string
+	Options []countedOption
 }
 
 // showPublicResults shows issues whose results are public to anyone, without a
@@ -128,7 +163,7 @@ func (site *site) showPublicResults(response http.ResponseWriter, _ *http.Reques
 	for _, existing := range site.Issues.All() {
 		finished := existing.State == issue.StateClosed || existing.State == issue.StateArchived
 		if existing.ResultsPublic && finished {
-			results = append(results, publicResult{existing.ID, existing.Text, existing.Options})
+			results = append(results, publicResult{existing.ID, existing.Text, countedOptions(existing)})
 		}
 	}
 	slices.Reverse(results)

@@ -104,7 +104,7 @@ The server verifies the credential, verifies the ballot signature, checks the is
 
 - Changing a vote is the same request with a higher counter. Only the holder of the ballot private key can do it.
 - The counter stops an old signed request from being replayed to revert a vote. It is a per-ballot integer, not a global sequence, so it reveals nothing about ordering between voters.
-- The response is a bare accepted or rejected. The browser records the chosen option in local storage, next to the ballot key, so it can show the voter their current choice on a later visit. That display is the browser's own memory, not a confirmation from the server.
+- The response is a bare accepted or rejected, with one exception: if the counter is too low, the answer includes the stored counter. Only the holder of the ballot key can get that answer. It lets a voter continue after restoring a key file that is older than their last change. The browser records the chosen option in local storage, next to the ballot key, so it can show the voter their current choice on a later visit. That display is the browser's own memory, not a confirmation from the server.
 
 ### 3.5 Receipts (deferred, not built)
 
@@ -116,7 +116,9 @@ Consequence of having neither receipts nor a published ballot list (ANON-16): a 
 
 ### 3.6 Ballot key file (backup and restore)
 
-A JSON file downloaded by the voter containing: issue identifier, ballot key pair, credential. Restoring it into another browser gives that browser full control of the ballot. It contains nothing that identifies the voter.
+A JSON file downloaded by the voter containing: issue identifier, ballot key pair, credential. Restoring it into another browser gives that browser full control of the ballot. It contains nothing that identifies the voter, nor the option chosen.
+
+In the browser, ballots are stored under a hash of the issue number and the voter's address, so that people sharing a computer do not use each other's ballots. Someone with access to that computer could test whether a given person's ballot is there and read it, so the page offers to remove it.
 
 - The file must be treated like a password: whoever holds it can change that vote.
 - The voter may set a passphrase on the file (ANON-15). The key is derived with PBKDF2-HMAC-SHA-256 (at least 600,000 iterations, random salt) and the contents encrypted with AES-256-GCM, both through the browser's native WebCrypto. The passphrase never leaves the browser and cannot be recovered if forgotten.
@@ -177,11 +179,10 @@ data/
   site/users.json.enc                email, administrator flag
   audit/audit.jsonl.enc              append-only, hash-chained
   issues/<issue-id>/                 numbered 1, 2, 3, … in order of creation
-    issue.json.enc                   text, options, state, public flag, managers, voters
+    issue.json.enc                   text, options, state, public flag, managers, voters, and counts unless open
     signing-key.enc                  issue RSA private key; deleted at archive
     issuance.json.enc                voter email → blinded value, blind signature; deleted at archive
     ballots.json.enc                 all ballots for the issue; deleted at archive
-    results.json.enc                 counts, written at each close
 ```
 
 - **Encryption.** AES-256-GCM, key from `DATA_ENCRYPTION_KEY`, fresh random nonce on every write, file's relative path as associated data so one encrypted file cannot be substituted for another. Replacing a file with an older version of itself is not detected.
@@ -189,7 +190,7 @@ data/
 - **Ballots are one file per issue, not one file per ballot.** Per-ballot files would give each ballot a modification time. The file is rewritten whole on every change with entries sorted by ballot identifier, so file order carries no arrival order.
 - **No identity crosses between `issuance.json.enc` and `ballots.json.enc`.** No field, timestamp, or counter is shared. This is the central invariant and should have a dedicated test.
 - **Writes.** Temporary file, fsync, rename, fsync directory. Directories `0700`, files `0600`. One mutex serialises all writes in process, plus `flock` on `data/lock` to stop a second instance.
-- **Archive.** Writes the final `results.json.enc`, then deletes the signing key, issuance record, and ballots. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, and earlier backups keep the files until they expire (14 days).
+- **Archive.** Keeps the counts made at the last close, and deletes the signing key, issuance record, and ballots. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, and earlier backups keep the files until they expire (14 days).
 - **Backup.** A subcommand of the binary takes the store lock and writes a consistent copy of `DATA_DIR` to a given destination. It skips `issuance.json.enc` and `ballots.json.enc` of an issue in state `open`. Files are copied still encrypted.
 - **Audit log.** Each record is encrypted separately and holds the hash of the previous record, so alteration, reordering, or removal of a record is detectable, except removal of the newest records or of the whole log. An action is recorded before it is carried out, and is abandoned if recording fails.
 
@@ -246,6 +247,7 @@ internal/backup/      consistent copy of the data directory, omitting open-issue
 internal/version/     identifies the running code
 internal/serving/     HTTPS and HTTP listeners, certificates
 internal/web/         HTTP handlers, split into authenticated and anonymous
+internal/voting/      joins credentials and ballots to prepare, count, and delete; the only package using both
 cmd/blindwasm/        WebAssembly wrapper around the blind-signature library (browser build)
 web/                  templates, CSS, JavaScript, compiled WebAssembly module (embedded)
 ```

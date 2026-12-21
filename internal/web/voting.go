@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"vote.techlab.csun.edu/votingapp/internal/ballot"
 	"vote.techlab.csun.edu/votingapp/internal/credential"
 	"vote.techlab.csun.edu/votingapp/internal/issue"
 )
@@ -28,17 +29,37 @@ type keyResponse struct {
 	PublicKey []byte `json:"publicKey"`
 }
 
+// acceptedResponse confirms a ballot. It says nothing about the ballot itself.
+type acceptedResponse struct {
+	Accepted bool `json:"accepted"`
+}
+
+// Codes by which the voting page recognises refusals it can deal with.
+const (
+	codeAlreadyIssued = "already-issued"
+	codeStaleCounter  = "stale-counter"
+)
+
 // errorResponse explains a refusal to the voter.
 type errorResponse struct {
 	Error string `json:"error"`
+	Code  string `json:"code,omitempty"`
+	// Counter accompanies codeStaleCounter.
+	Counter uint64 `json:"counter,omitempty"`
 }
+
+// Texts of refusals that arise in more than one place.
+const (
+	textNotOpen     = "voting on this issue is not open"
+	textServerFault = "the server could not complete this; please try again"
+)
 
 // issueCredential gives a voter their anonymous credential. It deliberately leaves
 // no trace in any log: the request shows that this person is about to vote.
 func (site *site) issueCredential(response http.ResponseWriter, request *http.Request, visitor visitor) {
 	var asked credentialRequest
 	if err := json.NewDecoder(request.Body).Decode(&asked); err != nil {
-		site.sendJSON(response, http.StatusBadRequest, errorResponse{credential.ErrMalformedRequest.Error()})
+		site.sendJSON(response, http.StatusBadRequest, errorResponse{Error: credential.ErrMalformedRequest.Error()})
 		return
 	}
 
@@ -52,16 +73,16 @@ func (site *site) issueCredential(response http.ResponseWriter, request *http.Re
 	case err == nil:
 		site.sendJSON(response, http.StatusOK, answer)
 	case errors.Is(err, issue.ErrNotPermitted):
-		site.sendJSON(response, http.StatusForbidden, errorResponse{err.Error()})
+		site.sendJSON(response, http.StatusForbidden, errorResponse{Error: err.Error()})
 	case errors.Is(err, credential.ErrAlreadyIssued):
-		site.sendJSON(response, http.StatusConflict, errorResponse{err.Error()})
+		site.sendJSON(response, http.StatusConflict, errorResponse{Error: err.Error(), Code: codeAlreadyIssued})
 	case errors.Is(err, issue.ErrWrongState):
-		site.sendJSON(response, http.StatusConflict, errorResponse{"voting on this issue is not open"})
+		site.sendJSON(response, http.StatusConflict, errorResponse{Error: textNotOpen})
 	case errors.Is(err, credential.ErrMalformedRequest):
-		site.sendJSON(response, http.StatusBadRequest, errorResponse{credential.ErrMalformedRequest.Error()})
+		site.sendJSON(response, http.StatusBadRequest, errorResponse{Error: credential.ErrMalformedRequest.Error()})
 	default:
 		site.logger.Error("credential could not be issued", "reason", err)
-		site.sendJSON(response, http.StatusInternalServerError, errorResponse{"the server could not complete this; please try again"})
+		site.sendJSON(response, http.StatusInternalServerError, errorResponse{Error: textServerFault})
 	}
 }
 
@@ -71,16 +92,50 @@ func (site *site) issueCredential(response http.ResponseWriter, request *http.Re
 func (site *site) showSigningKey(response http.ResponseWriter, request *http.Request) {
 	shown, found := site.Issues.Find(request.PathValue("id"))
 	if !found || shown.State != issue.StateOpen {
-		site.sendJSON(response, http.StatusNotFound, errorResponse{"voting on this issue is not open"})
+		site.sendJSON(response, http.StatusNotFound, errorResponse{Error: textNotOpen})
 		return
 	}
 	encoded, err := site.encodedSigningKey(shown.ID)
 	if err != nil {
 		site.logger.Error("signing key could not be read", "reason", err)
-		site.sendJSON(response, http.StatusInternalServerError, errorResponse{"the server could not complete this; please try again"})
+		site.sendJSON(response, http.StatusInternalServerError, errorResponse{Error: textServerFault})
 		return
 	}
 	site.sendJSON(response, http.StatusOK, keyResponse{encoded})
+}
+
+// castBallot accepts an anonymous ballot. Whoever sent it is unknown, and nothing
+// about it may be logged.
+func (site *site) castBallot(response http.ResponseWriter, request *http.Request) {
+	var submission ballot.Submission
+	if err := json.NewDecoder(request.Body).Decode(&submission); err != nil {
+		site.sendJSON(response, http.StatusBadRequest, errorResponse{Error: ballot.ErrInvalid.Error()})
+		return
+	}
+
+	id := request.PathValue("id")
+	err := site.Issues.WhileOpen(id, func(open issue.Issue) error {
+		issueKey, err := site.Credentials.PublicKey(id)
+		if err != nil {
+			return err
+		}
+		return site.Ballots.Cast(id, issueKey, len(open.Options), submission)
+	})
+	var stale ballot.StaleCounterError
+	switch {
+	case err == nil:
+		site.sendJSON(response, http.StatusOK, acceptedResponse{true})
+	case errors.Is(err, issue.ErrWrongState):
+		site.sendJSON(response, http.StatusConflict, errorResponse{Error: textNotOpen})
+	case errors.As(err, &stale):
+		site.sendJSON(response, http.StatusConflict,
+			errorResponse{Error: stale.Error(), Code: codeStaleCounter, Counter: stale.Stored})
+	case errors.Is(err, ballot.ErrInvalid):
+		site.sendJSON(response, http.StatusForbidden, errorResponse{Error: err.Error()})
+	default:
+		site.logger.Error("ballot could not be stored", "reason", err)
+		site.sendJSON(response, http.StatusInternalServerError, errorResponse{Error: textServerFault})
+	}
 }
 
 // encodedSigningKey returns an issue's public signing key in PKIX form.

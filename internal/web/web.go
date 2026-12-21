@@ -5,12 +5,12 @@ package web
 
 import (
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 
 	"vote.techlab.csun.edu/votingapp/internal/audit"
 	"vote.techlab.csun.edu/votingapp/internal/auth"
+	"vote.techlab.csun.edu/votingapp/internal/ballot"
 	"vote.techlab.csun.edu/votingapp/internal/credential"
 	"vote.techlab.csun.edu/votingapp/internal/issue"
 	"vote.techlab.csun.edu/votingapp/internal/roles"
@@ -30,6 +30,7 @@ type Parts struct {
 	Issues            *issue.Registry
 	AuditLog          *audit.Log
 	Credentials       *credential.Issuer
+	Ballots           *ballot.Box
 	// Logger must never be given identities or network addresses.
 	Logger *slog.Logger
 }
@@ -47,7 +48,7 @@ func New(parts Parts) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	static, err := fs.Sub(assets.Files, "static")
+	static, err := newStaticHandler(assets.Files)
 	if err != nil {
 		return nil, fmt.Errorf("load static files: %w", err)
 	}
@@ -62,10 +63,11 @@ func New(parts Parts) (http.Handler, error) {
 	routes.HandleFunc("GET "+auth.LoggedOutPath, site.showLoggedOut)
 	routes.HandleFunc("GET /results", site.showPublicResults)
 	routes.HandleFunc("/", site.showNotFound)
-	routes.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	routes.Handle("GET /static/", static)
 	routes.HandleFunc("GET "+auth.LoginPath, parts.Login.BeginLogin)
 	routes.HandleFunc("GET "+auth.CallbackPath, parts.Login.CompleteLogin)
 	routes.HandleFunc("GET /anon/issues/{id}/key", anonymousOnly(site.showSigningKey))
+	routes.HandleFunc("POST /anon/issues/{id}/ballot", anonymousOnly(site.castBallot))
 	routes.Handle("/u/", parts.Login.RequireSession(site.memberRoutes()))
 
 	return site.recoverFromPanic(withSecurityHeaders(http.MaxBytesHandler(routes, maximumRequestBytes))), nil

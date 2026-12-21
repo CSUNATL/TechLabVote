@@ -136,6 +136,21 @@ func (issuer *Issuer) Issue(issueID, voter string, blindedKey []byte) (blindSign
 	return blindSignature, nil
 }
 
+// CountIssued returns how many voters obtained a credential. It serves only to
+// check a count of ballots, and must not be shown, as it reveals the turnout.
+func (issuer *Issuer) CountIssued(issueID string) (int, error) {
+	issuer.mutex.Lock()
+	defer issuer.mutex.Unlock()
+	data, err := issuer.load(issueID)
+	if errors.Is(err, ErrNoKey) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return len(data.issued), nil
+}
+
 // Discard deletes an issue's signing key and the record of who obtained a
 // credential (STOR-4). It is meant for archived issues and may be repeated.
 func (issuer *Issuer) Discard(issueID string) error {
