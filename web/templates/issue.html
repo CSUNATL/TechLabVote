@@ -4,7 +4,12 @@
 {{$address := printf "/u/issues/%s" $issue.ID}}
 <p><span class="state">{{$issue.State}}</span> {{if $issue.ResultsPublic}}<span class="state">public results</span>{{end}}</p>
 <div class="wording">{{$issue.Text}}</div>
+{{if .Content.ShuffledOptions}}
+<ul>{{range .Content.ShuffledOptions}}<li>{{.}}</li>{{end}}</ul>
+<p class="note">The options are listed in a random order, which changes each time.</p>
+{{else}}
 <ol>{{range $issue.Options}}<li>{{.}}</li>{{end}}</ol>
+{{end}}
 <p class="note">Voting and results are not available yet in this version.</p>
 
 {{if .Content.MayAdminister}}

@@ -61,13 +61,13 @@ These are stated so nobody over-trusts the system.
 | Ballot identifier | SHA-256 of the ballot public key (SPKI encoding) | Used only as the storage key for the ballot. Not shown to the voter. |
 | File encryption | AES-256-GCM | Section 6. |
 
-Server side: Go standard library plus a blind-RSA implementation (candidate: `github.com/cloudflare/circl/blindsign/blindrsa`; confirm its API and RFC 9474 conformance at build time). Client side: blinding and unblinding need big-integer arithmetic that WebCrypto does not expose. Per ANON-17 the browser runs the same established Go library as the server, compiled to WebAssembly, behind a thin wrapper exposing `blind`, `unblind`, and `verify`. No blind-signature arithmetic is written for this project. Both builds must pass the RFC 9474 test vectors. To confirm at build time: the library compiles for `GOOS=js GOARCH=wasm`. The module is built reproducibly and its hash published so the served file can be checked against source.
+Server side: Go standard library plus a blind-RSA implementation (candidate: `github.com/cloudflare/circl/blindsign/blindrsa`; confirm its API and RFC 9474 conformance at build time). Client side: blinding and unblinding need big-integer arithmetic that WebCrypto does not expose. Per ANON-17 the browser runs the same established Go library as the server, compiled to WebAssembly, behind a thin wrapper exposing `blind`, `unblind`, and `verify`. No blind-signature arithmetic is written for this project. Both builds must pass the RFC 9474 test vectors. Confirmed on 2026-12-21 for `circl` v1.6.5: it passes the RFC 9474 vectors and compiles for `GOOS=js GOARCH=wasm`. The library cannot save its state between blinding and unblinding, so `internal/blind` records the random bytes it consumed and replays them; this record is the "blinding factor" stored in the browser. The module is built reproducibly and its hash published so the served file can be checked against source.
 
 ### 3.2 Keys and secrets
 
 | Item | Created by | Lives in | Seen by server |
 |---|---|---|---|
-| Issue signing key pair | Server, when the issue is created | Encrypted file; private half destroyed at archive | Yes |
+| Issue signing key pair | Server, just before the issue is first opened | Encrypted file; private half destroyed at archive | Yes |
 | Ballot key pair | Browser, per voter per issue | Browser local storage and the voter's backup file | Public half only, and only on the anonymous surface |
 | Blinding factor | Browser | Browser local storage until the credential is unblinded | Never |
 | Credential | Browser, by unblinding the server's blind signature | Browser local storage and backup file | Only on the anonymous surface |
@@ -79,10 +79,10 @@ A credential is the issue key's signature over the ballot public key. It proves 
 Issuance is not a separate step for the voter. It runs automatically when the voter presses "submit" on their first vote for the issue (ANON-13), followed immediately by phase 2. A browser that already holds a credential for the issue skips this phase.
 
 1. The browser generates the ballot key pair and a blinding factor and **saves them to local storage before sending anything**.
-2. The browser blinds the ballot public key and posts the blinded value to `/u/issues/{id}/credential`.
+2. The browser fetches the issue's public signing key from `/anon/issues/{id}/key` without credentials, so that the server cannot give a particular voter a different key and recognise their ballot by it. It blinds the ballot public key and posts the blinded value to `/u/issues/{id}/credential`.
 3. The server checks: session valid, user is on the issue's voter list, issue is `open`.
 4. If this voter has no issuance record, the server blind-signs the value and stores `{voter email → blinded value, blind signature}`.
-5. If this voter already has a record, the server returns the stored blind signature and signs nothing new. The request is idempotent, so a crash or lost response does not lock the voter out.
+5. If this voter already has a record, the server signs nothing new. For the same blinded value it returns the stored blind signature; for a different one it refuses, since the voter has voted from another browser. The request is idempotent, so a crash or lost response does not lock the voter out.
 6. The browser unblinds the response, verifies the credential against the issue public key, stores it, and discards the blinding factor.
 7. The browser proceeds to phase 2 with the vote the voter chose. After the ballot is accepted, the interface prompts the voter to download their ballot key file.
 
@@ -238,6 +238,7 @@ internal/email/       the one normal form of an email address
 internal/auth/        OIDC login, sessions, anti-forgery tokens
 internal/roles/       site user list, administrators, authorisation decisions (table in section 5)
 internal/issue/       issue wording, state machine, voter and manager lists
+internal/blind/       blind signatures; shared by server and browser
 internal/credential/  blind-signature issuance
 internal/ballot/      ballot verification, storage, tally
 internal/audit/       hash-chained audit log

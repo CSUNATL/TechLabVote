@@ -24,12 +24,23 @@ var (
 	ErrVotersFrozen = errors.New("voters cannot be added once the issue has been closed for the first time")
 )
 
+// VotingData is what other packages keep for an issue while it is put to the vote.
+type VotingData interface {
+	// Prepare creates what voting needs. It is called before an issue is first
+	// opened, may be slow, and may be repeated.
+	Prepare(issueID string) error
+	// Discard deletes everything that is no longer needed once an issue is
+	// archived. It may be repeated.
+	Discard(issueID string) error
+}
+
 // Registry holds all issues. Its methods may be called concurrently. Issues it
 // returns are copies.
 type Registry struct {
-	store     *store.Store
-	auditLog  *audit.Log
-	directory *roles.Directory
+	store      *store.Store
+	auditLog   *audit.Log
+	directory  *roles.Directory
+	votingData VotingData
 
 	// mutex must be taken inside directory.WhileUnchanged when both are needed.
 	mutex sync.RWMutex
@@ -43,12 +54,25 @@ type Registry struct {
 // The directory in turn needs this registry's IsActiveVoter. The caller breaks
 // the circle by giving the directory a function that refers to a variable, and
 // assigning the registry to that variable before anything else is called.
-func OpenRegistry(dataStore *store.Store, auditLog *audit.Log, directory *roles.Directory) (*Registry, error) {
+//
+// The voting data of archived issues is discarded again, in case the program
+// stopped between archiving an issue and discarding its data.
+func OpenRegistry(dataStore *store.Store, auditLog *audit.Log, directory *roles.Directory, votingData VotingData) (*Registry, error) {
 	issues, err := loadIssues(dataStore)
 	if err != nil {
 		return nil, err
 	}
-	return &Registry{store: dataStore, auditLog: auditLog, directory: directory, issues: issues}, nil
+	for _, issue := range issues {
+		if issue.State != StateArchived {
+			continue
+		}
+		if err := votingData.Discard(issue.ID); err != nil {
+			return nil, fmt.Errorf("discard voting data of issue %s: %w", issue.ID, err)
+		}
+	}
+	return &Registry{
+		store: dataStore, auditLog: auditLog, directory: directory, votingData: votingData, issues: issues,
+	}, nil
 }
 
 // loadIssues reads issues 1, 2, 3, … until there are no more. Issues are never
@@ -112,6 +136,29 @@ func (registry *Registry) IsActiveVoter(emailAddress string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// WhileVoting runs action if a person may vote on an issue now. Until action ends,
+// the issue stays open and the person stays a voter. The action must not call the
+// registry or the directory, which could wait forever.
+func (registry *Registry) WhileVoting(emailAddress, id string, action func() error) error {
+	return registry.directory.WhileUnchanged(func(identify roles.Identifier) error {
+		registry.mutex.RLock()
+		defer registry.mutex.RUnlock()
+		position, found := registry.position(id)
+		if !found {
+			return ErrNotPermitted
+		}
+		issue := registry.issues[position]
+		// Voters are not told that they are on the list of a draft.
+		if !identify(emailAddress).MayVote(issue.MembershipOf(emailAddress)) || issue.State == StateDraft {
+			return ErrNotPermitted
+		}
+		if issue.State != StateOpen {
+			return ErrWrongState
+		}
+		return action()
+	})
 }
 
 // position returns where an issue is in the list. The caller must hold the mutex.

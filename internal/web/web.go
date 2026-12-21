@@ -11,6 +11,7 @@ import (
 
 	"vote.techlab.csun.edu/votingapp/internal/audit"
 	"vote.techlab.csun.edu/votingapp/internal/auth"
+	"vote.techlab.csun.edu/votingapp/internal/credential"
 	"vote.techlab.csun.edu/votingapp/internal/issue"
 	"vote.techlab.csun.edu/votingapp/internal/roles"
 	assets "vote.techlab.csun.edu/votingapp/web"
@@ -28,6 +29,7 @@ type Parts struct {
 	Directory         *roles.Directory
 	Issues            *issue.Registry
 	AuditLog          *audit.Log
+	Credentials       *credential.Issuer
 	// Logger must never be given identities or network addresses.
 	Logger *slog.Logger
 }
@@ -63,6 +65,7 @@ func New(parts Parts) (http.Handler, error) {
 	routes.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	routes.HandleFunc("GET "+auth.LoginPath, parts.Login.BeginLogin)
 	routes.HandleFunc("GET "+auth.CallbackPath, parts.Login.CompleteLogin)
+	routes.HandleFunc("GET /anon/issues/{id}/key", anonymousOnly(site.showSigningKey))
 	routes.Handle("/u/", parts.Login.RequireSession(site.memberRoutes()))
 
 	return site.recoverFromPanic(withSecurityHeaders(http.MaxBytesHandler(routes, maximumRequestBytes))), nil
@@ -84,6 +87,7 @@ func (site *site) memberRoutes() http.Handler {
 
 	routes.Handle("POST /u/issues", site.forMembers(site.createIssue))
 	routes.Handle("GET /u/issues/{id}", site.forMembers(site.showIssue))
+	routes.Handle("POST /u/issues/{id}/credential", site.forMembers(site.issueCredential))
 	routes.Handle("GET /u/issues/{id}/audit", site.forMembers(site.showIssueAudit))
 	routes.Handle("POST /u/issues/{id}/edit", site.changeIssue(site.editIssue))
 	routes.Handle("POST /u/issues/{id}/open", site.changeIssue(ignoringForm(site.Issues.Open)))

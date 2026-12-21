@@ -58,7 +58,24 @@ func (registry *Registry) Edit(actor, id, text string, options []string) error {
 }
 
 // Open starts voting on a draft whose wording is complete.
+//
+// The voting data is prepared first and without holding any lock, as it can take
+// seconds. The preliminary check only avoids doing that for nothing; the deciding
+// check is made with the change itself.
 func (registry *Registry) Open(actor, id string) error {
+	issue, found := registry.Find(id)
+	if !found || !registry.directory.Identify(actor).MayAdministerIssue(issue.MembershipOf(actor)) {
+		return ErrNotPermitted
+	}
+	if issue.State != StateDraft {
+		return ErrWrongState
+	}
+	if err := issue.checkWording(); err != nil {
+		return err
+	}
+	if err := registry.votingData.Prepare(id); err != nil {
+		return fmt.Errorf("prepare voting: %w", err)
+	}
 	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
 		if err := issue.moveState(StateDraft, StateOpen); err != nil {
 			return audit.Event{}, err
@@ -82,11 +99,20 @@ func (registry *Registry) Reopen(actor, id string) error {
 	})
 }
 
-// Archive makes a closed issue permanent and allows a new one to be created.
+// Archive makes a closed issue permanent, deletes its voting data (STOR-4), and
+// allows a new issue to be created. If only the deletion fails, the issue is
+// archived all the same and the deletion is repeated when the program next starts.
 func (registry *Registry) Archive(actor, id string) error {
-	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+	err := registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
 		return audit.Event{Action: audit.ActionArchiveIssue}, issue.moveState(StateClosed, StateArchived)
 	})
+	if err != nil {
+		return err
+	}
+	if err := registry.votingData.Discard(id); err != nil {
+		return fmt.Errorf("the issue is archived, but its voting data could not be deleted: %w", err)
+	}
+	return nil
 }
 
 // SetResultsPublic decides whether anyone, or only the people concerned, may see

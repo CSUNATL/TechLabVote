@@ -1,6 +1,7 @@
 package web
 
 import (
+	"math/rand/v2"
 	"net/http"
 	"slices"
 
@@ -73,6 +74,9 @@ func (site *site) showUsers(response http.ResponseWriter, _ *http.Request, visit
 // issueContent is what an issue's page shows.
 type issueContent struct {
 	Issue issue.Issue
+	// ShuffledOptions are the options in random order, for a visitor who is a voter,
+	// and empty for anyone else.
+	ShuffledOptions []string
 	// MayAdminister tells whether to show the lists and controls. Voters must not
 	// see who the other voters are.
 	MayAdminister bool
@@ -87,12 +91,26 @@ func (site *site) showIssue(response http.ResponseWriter, request *http.Request,
 		site.showDenied(response, visitor)
 		return
 	}
+	membership := shown.MembershipOf(visitor.Email)
 	content := issueContent{
 		Issue:         shown,
-		MayAdminister: visitor.MayAdministerIssue(shown.MembershipOf(visitor.Email)),
+		MayAdminister: visitor.MayAdministerIssue(membership),
 		SiteURL:       "https://" + site.PublicHostname + "/",
 	}
+	if visitor.MayVote(membership) {
+		content.ShuffledOptions = shuffled(shown.Options)
+	}
 	site.show(response, http.StatusOK, pageIssue, pageData{Title: "Issue " + shown.ID, Visitor: &visitor, Content: content})
+}
+
+// shuffled returns the options in a new random order each time, so that no option
+// gains from being listed first or last (ISS-16).
+func shuffled(options []string) []string {
+	reordered := slices.Clone(options)
+	rand.Shuffle(len(reordered), func(first, second int) {
+		reordered[first], reordered[second] = reordered[second], reordered[first]
+	})
+	return reordered
 }
 
 // publicResult is what the public may know about an issue. It is a separate type,

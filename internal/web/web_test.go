@@ -2,6 +2,8 @@ package web
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"io"
 	"log/slog"
@@ -11,13 +13,16 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"vote.techlab.csun.edu/votingapp/internal/audit"
 	"vote.techlab.csun.edu/votingapp/internal/auth"
 	"vote.techlab.csun.edu/votingapp/internal/auth/keycloaktest"
 	"vote.techlab.csun.edu/votingapp/internal/config"
+	"vote.techlab.csun.edu/votingapp/internal/credential"
 	"vote.techlab.csun.edu/votingapp/internal/issue"
 	"vote.techlab.csun.edu/votingapp/internal/roles"
 	"vote.techlab.csun.edu/votingapp/internal/store"
@@ -29,6 +34,9 @@ const (
 	bob      = "bob@example.edu"
 	stranger = "stranger@example.edu"
 )
+
+// testSigningKey returns one small key for all issues, as generating keys is slow.
+var testSigningKey = sync.OnceValues(func() (*rsa.PrivateKey, error) { return rsa.GenerateKey(rand.Reader, 2048) })
 
 // TestMain lets the login code accept the fake Keycloak's certificate.
 func TestMain(m *testing.M) {
@@ -68,7 +76,8 @@ func newTestSite(t *testing.T) *testSite {
 	isActiveVoter := func(emailAddress string) (bool, error) { return issues.IsActiveVoter(emailAddress) }
 	directory, err := roles.OpenDirectory(dataStore, auditLog, root, isActiveVoter)
 	must(t, err)
-	issues, err = issue.OpenRegistry(dataStore, auditLog, directory)
+	credentials := credential.NewIssuer(dataStore, testSigningKey)
+	issues, err = issue.OpenRegistry(dataStore, auditLog, directory, credentials)
 	must(t, err)
 	_, err = directory.AddUsers(root, []string{alice, bob})
 	must(t, err)
@@ -82,7 +91,8 @@ func newTestSite(t *testing.T) *testSite {
 	hostname := strings.TrimPrefix(site.server.URL, "https://")
 	site.parts = Parts{
 		PublicHostname: hostname, RootAdministrator: root, Directory: directory, Issues: issues, AuditLog: auditLog,
-		Login: auth.New(loginSettings(t, site.keycloak.Server.URL), hostname, logger), Logger: logger,
+		Credentials: credentials,
+		Login:       auth.New(loginSettings(t, site.keycloak.Server.URL), hostname, logger), Logger: logger,
 	}
 	handler, err = New(site.parts)
 	must(t, err)
@@ -452,4 +462,28 @@ func TestEveryPageShowsVersion(t *testing.T) {
 			t.Errorf("%s (status %d) does not show the version: %s", name, page.status, page.body)
 		}
 	}
+}
+
+// TestVotersSeeOptionsInRandomOrder has a negligible chance (below one in a
+// million) of failing by accident.
+func TestVotersSeeOptionsInRandomOrder(t *testing.T) {
+	original := []string{"A", "B", "C"}
+	seenFirst := make(map[string]bool)
+	for range 50 {
+		reordered := shuffled(original)
+		seenFirst[reordered[0]] = true
+		if sorted := slices.Sorted(slices.Values(reordered)); !slices.Equal(sorted, original) {
+			t.Fatalf("options were lost or repeated: %v", reordered)
+		}
+	}
+	if len(seenFirst) != len(original) {
+		t.Errorf("only %v were ever listed first", seenFirst)
+	}
+
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	site.createIssue(t, admin)
+	admin.mustPost("/u/issues/1/open", nil)
+	expectContains(t, site.logIn(t, bob).get("/u/issues/1"), "random order", "<li>Yes</li>", "<li>No</li>")
+	expectContains(t, admin.get("/u/issues/1"), "<ol><li>Yes</li><li>No</li></ol>")
 }

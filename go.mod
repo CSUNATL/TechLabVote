@@ -3,6 +3,7 @@ module vote.techlab.csun.edu/votingapp
 go 1.27.5
 
 require (
+	github.com/cloudflare/circl v1.6.5
 	github.com/coreos/go-oidc/v3 v3.22.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/oauth2 v0.38.0

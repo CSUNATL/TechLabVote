@@ -65,6 +65,7 @@ All roles are subsets of the site user list.
 | ISS-11 [D] | An administrator can reset: archive the current issue and create a new one. Archived issues and their results are kept and are read-only. |
 | ISS-12 [D] | Only one issue may be non-archived at a time. The current issue must be archived before a new one is created. Chosen to keep the voter experience simple; may be relaxed later. |
 | ISS-13 [D] | Archiving is permitted to administrators and to the issue's managers. |
+| ISS-16 [D] | Voters see the options in a random order, different at each view and without numbers, so that no option gains from its place in the list. Ballots refer to an option by its original position. Results and management pages use the original order. |
 | ISS-15 [D] | Voters cannot be added once the issue has been closed for the first time, even after a reopen. Closing shows the results, so the change in counts after a reopen could reveal how a late voter voted. |
 | ISS-14 [D] | A voter picks exactly one of the issue's choices ("options"). An issue has at least two choices. |
 

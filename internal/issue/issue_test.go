@@ -33,13 +33,35 @@ type testSite struct {
 	store     *store.Store
 	log       *audit.Log
 	directory *roles.Directory
+	voting    *fakeVotingData
+}
+
+// fakeVotingData records for which issues voting data exists.
+type fakeVotingData struct {
+	prepared map[string]bool
+	// failure, if set, is returned by both methods.
+	failure error
+}
+
+func (fake *fakeVotingData) Prepare(issueID string) error {
+	if fake.failure == nil {
+		fake.prepared[issueID] = true
+	}
+	return fake.failure
+}
+
+func (fake *fakeVotingData) Discard(issueID string) error {
+	if fake.failure == nil {
+		delete(fake.prepared, issueID)
+	}
+	return fake.failure
 }
 
 // newTestSite returns a site without issues whose users are root, alice, bob, and
 // carol.
 func newTestSite(t *testing.T) *testSite {
 	t.Helper()
-	site := &testSite{path: t.TempDir()}
+	site := &testSite{path: t.TempDir(), voting: &fakeVotingData{prepared: make(map[string]bool)}}
 	if err := os.Chmod(site.path, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +87,7 @@ func (site *testSite) open(t *testing.T) {
 	if site.directory, err = roles.OpenDirectory(site.store, site.log, root, isActiveVoter); err != nil {
 		t.Fatal(err)
 	}
-	if site.Registry, err = OpenRegistry(site.store, site.log, site.directory); err != nil {
+	if site.Registry, err = OpenRegistry(site.store, site.log, site.directory, site.voting); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -420,7 +442,64 @@ func TestLoadRefusesTwoActiveIssues(t *testing.T) {
 	for _, id := range []string{"1", "2"} {
 		must(t, site.store.WriteJSON(storeName(id), Issue{ID: id, State: StateDraft}))
 	}
-	if _, err := OpenRegistry(site.store, site.log, site.directory); err == nil {
+	if _, err := OpenRegistry(site.store, site.log, site.directory, site.voting); err == nil {
 		t.Error("two active issues were accepted")
 	}
+}
+
+func TestVotingDataFollowsIssue(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	site.voting.failure = errors.New("test failure")
+	if site.Open(alice, id) == nil || site.mustFind(t, id).State != StateDraft {
+		t.Error("the issue was opened although voting could not be prepared")
+	}
+	site.voting.failure = nil
+	expectError(t, "open by a stranger", site.Open(bob, id), ErrNotPermitted)
+	if site.voting.prepared[id] {
+		t.Error("a person without rights caused voting data to be prepared")
+	}
+	must(t, site.Open(alice, id))
+	must(t, site.Close(alice, id))
+	if !site.voting.prepared[id] {
+		t.Error("voting data does not outlast closing, so the issue could not be reopened")
+	}
+
+	// A deletion that fails is repeated at the next start.
+	site.voting.failure = errors.New("test failure")
+	if site.Archive(alice, id) == nil {
+		t.Error("the failed deletion was not reported")
+	}
+	site.voting.failure = nil
+	site.store.Close()
+	site.open(t)
+	if site.mustFind(t, id).State != StateArchived || site.voting.prepared[id] {
+		t.Error("voting data of an archived issue remains after a restart")
+	}
+}
+
+func TestWhileVotingAdmitsOnlyVotersWhileOpen(t *testing.T) {
+	expected := map[State]error{
+		StateDraft: ErrNotPermitted, StateOpen: nil, StateClosed: ErrWrongState, StateArchived: ErrWrongState,
+	}
+	order := []State{StateDraft, StateOpen, StateClosed, StateArchived}
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	_, err := site.AddVoters(alice, id, []string{bob})
+	must(t, err)
+	steps := []func(actor, id string) error{site.Open, site.Close, site.Archive}
+	for position, state := range order {
+		ran := false
+		expectError(t, string(state), site.WhileVoting(bob, id, func() error { ran = true; return nil }), expected[state])
+		if ran != (state == StateOpen) {
+			t.Errorf("%s: action ran: %t", state, ran)
+		}
+		for _, other := range []string{alice, root, carol, stranger} {
+			expectError(t, other, site.WhileVoting(other, id, func() error { return nil }), ErrNotPermitted)
+		}
+		if position < len(steps) {
+			must(t, steps[position](alice, id))
+		}
+	}
+	expectError(t, "absent issue", site.WhileVoting(bob, "9", func() error { return nil }), ErrNotPermitted)
 }

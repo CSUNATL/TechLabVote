@@ -12,7 +12,9 @@ import (
 
 	"vote.techlab.csun.edu/votingapp/internal/audit"
 	"vote.techlab.csun.edu/votingapp/internal/auth"
+	"vote.techlab.csun.edu/votingapp/internal/blind"
 	"vote.techlab.csun.edu/votingapp/internal/config"
+	"vote.techlab.csun.edu/votingapp/internal/credential"
 	"vote.techlab.csun.edu/votingapp/internal/issue"
 	"vote.techlab.csun.edu/votingapp/internal/roles"
 	"vote.techlab.csun.edu/votingapp/internal/serving"
@@ -69,7 +71,8 @@ func assemble(settings config.Config, dataStore *store.Store, logger *slog.Logge
 	if err != nil {
 		return nil, err
 	}
-	issues, err = issue.OpenRegistry(dataStore, auditLog, directory)
+	credentials := credential.NewIssuer(dataStore, blind.GenerateKey)
+	issues, err = issue.OpenRegistry(dataStore, auditLog, directory, credentials)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +84,7 @@ func assemble(settings config.Config, dataStore *store.Store, logger *slog.Logge
 		Directory:         directory,
 		Issues:            issues,
 		AuditLog:          auditLog,
+		Credentials:       credentials,
 		Logger:            logger,
 	})
 }
