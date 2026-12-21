@@ -91,6 +91,21 @@ func (directory *Directory) Identify(emailAddress string) Person {
 	return directory.identify(emailAddress)
 }
 
+// Identifier returns what the site user list says about a person.
+type Identifier func(emailAddress string) Person
+
+// WhileUnchanged runs action while nobody can alter the list, so that a decision
+// based on identify still holds when action finishes. The action must use identify
+// and must not call the directory's own methods, which could wait forever.
+//
+// Code with a lock of its own must take it inside action, never around this call.
+// RemoveUser takes the locks in that order too, through its ActiveVoterCheck.
+func (directory *Directory) WhileUnchanged(action func(identify Identifier) error) error {
+	directory.mutex.RLock()
+	defer directory.mutex.RUnlock()
+	return action(directory.identify)
+}
+
 // identify is Identify for callers that already hold the mutex.
 func (directory *Directory) identify(emailAddress string) Person {
 	if emailAddress == directory.rootAdmin {

@@ -1,0 +1,426 @@
+package issue
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+
+	"vote.techlab.csun.edu/votingapp/internal/audit"
+	"vote.techlab.csun.edu/votingapp/internal/roles"
+	"vote.techlab.csun.edu/votingapp/internal/store"
+)
+
+const (
+	root  = "root@example.edu"
+	alice = "alice@example.edu"
+	bob   = "bob@example.edu"
+	carol = "carol@example.edu"
+	// stranger is never put on the site user list.
+	stranger = "stranger@example.edu"
+)
+
+var yesNo = []string{"Yes", "No"}
+
+// testSite is a registry with the parts it depends on.
+type testSite struct {
+	*Registry
+	path      string
+	store     *store.Store
+	log       *audit.Log
+	directory *roles.Directory
+}
+
+// newTestSite returns a site without issues whose users are root, alice, bob, and
+// carol.
+func newTestSite(t *testing.T) *testSite {
+	t.Helper()
+	site := &testSite{path: t.TempDir()}
+	if err := os.Chmod(site.path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	site.open(t)
+	t.Cleanup(func() { site.store.Close() })
+	if _, err := site.directory.AddUsers(root, []string{alice, bob, carol}); err != nil {
+		t.Fatal(err)
+	}
+	return site
+}
+
+// open loads the site from disk, as at startup.
+func (site *testSite) open(t *testing.T) {
+	t.Helper()
+	var err error
+	if site.store, err = store.Open(site.path, bytes.Repeat([]byte{1}, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if site.log, err = audit.Open(site.store); err != nil {
+		t.Fatal(err)
+	}
+	isActiveVoter := func(emailAddress string) (bool, error) { return site.IsActiveVoter(emailAddress) }
+	if site.directory, err = roles.OpenDirectory(site.store, site.log, root, isActiveVoter); err != nil {
+		t.Fatal(err)
+	}
+	if site.Registry, err = OpenRegistry(site.store, site.log, site.directory); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// must stops the test if a preparatory step failed.
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func expectError(t *testing.T, description string, actual, expected error) {
+	t.Helper()
+	if !errors.Is(actual, expected) {
+		t.Errorf("%s: error = %v, expected %v", description, actual, expected)
+	}
+}
+
+// issueIn creates an issue, managed by alice, and brings it to the given state.
+func (site *testSite) issueIn(t *testing.T, state State) (id string) {
+	t.Helper()
+	issue, err := site.Create(root, "Shall we?", yesNo)
+	must(t, err)
+	must(t, site.PromoteManager(root, issue.ID, alice))
+	steps := []func(actor, id string) error{site.Open, site.Close, site.Archive}
+	order := []State{StateDraft, StateOpen, StateClosed, StateArchived}
+	for _, step := range steps[:slices.Index(order, state)] {
+		must(t, step(alice, issue.ID))
+	}
+	return issue.ID
+}
+
+func (site *testSite) mustFind(t *testing.T, id string) Issue {
+	t.Helper()
+	issue, found := site.Find(id)
+	if !found {
+		t.Fatalf("issue %s not found", id)
+	}
+	return issue
+}
+
+func TestIssuesSurviveRestart(t *testing.T) {
+	site := newTestSite(t)
+	site.issueIn(t, StateArchived)
+	id := site.issueIn(t, StateOpen)
+	_, err := site.AddVoters(alice, id, []string{carol, bob})
+	must(t, err)
+	must(t, site.SetResultsPublic(alice, id, true))
+
+	before := site.All()
+	site.store.Close()
+	site.open(t)
+	if after := site.All(); !reflect.DeepEqual(before, after) {
+		t.Errorf("after restart: %+v, before: %+v", after, before)
+	}
+	expected := Issue{
+		ID: "2", Text: "Shall we?", Options: yesNo, State: StateOpen, ResultsPublic: true,
+		Managers: []string{alice}, Voters: []string{bob, carol},
+	}
+	if issue := site.mustFind(t, id); !reflect.DeepEqual(issue, expected) {
+		t.Errorf("issue = %+v, expected %+v", issue, expected)
+	}
+}
+
+// TestStateTransitions tries every transition from every state.
+func TestStateTransitions(t *testing.T) {
+	allowed := map[State]map[string]State{
+		StateDraft:    {"open": StateOpen},
+		StateOpen:     {"close": StateClosed},
+		StateClosed:   {"reopen": StateOpen, "archive": StateArchived},
+		StateArchived: {},
+	}
+	for from, permitted := range allowed {
+		for _, name := range []string{"open", "close", "reopen", "archive"} {
+			site := newTestSite(t)
+			id := site.issueIn(t, from)
+			transitions := map[string]func(actor, id string) error{
+				"open": site.Open, "close": site.Close, "reopen": site.Reopen, "archive": site.Archive,
+			}
+			err := transitions[name](alice, id)
+			expected, isPermitted := permitted[name]
+			if !isPermitted {
+				expectError(t, string(from)+" "+name, err, ErrWrongState)
+				expected = from
+			} else if err != nil {
+				t.Errorf("%s %s: %v", from, name, err)
+			}
+			if state := site.mustFind(t, id).State; state != expected {
+				t.Errorf("%s %s led to %s, expected %s", from, name, state, expected)
+			}
+		}
+	}
+}
+
+// TestChangesAllowedInEachState covers the state rules in ARCHITECTURE.md section 5.
+func TestChangesAllowedInEachState(t *testing.T) {
+	type permissions struct{ edit, addVoter, removeVoter, setPublic, managers bool }
+	expected := map[State]permissions{
+		StateDraft:    {true, true, true, true, true},
+		StateOpen:     {false, true, false, true, true},
+		StateClosed:   {false, false, false, true, true},
+		StateArchived: {},
+	}
+	for state, permitted := range expected {
+		site := newTestSite(t)
+		issue, err := site.Create(root, "Shall we?", yesNo)
+		must(t, err)
+		id := issue.ID
+		_, err = site.AddVoters(root, id, []string{bob})
+		must(t, err)
+		steps := []func(actor, id string) error{site.Open, site.Close, site.Archive}
+		for _, step := range steps[:slices.Index([]State{StateDraft, StateOpen, StateClosed, StateArchived}, state)] {
+			must(t, step(root, id))
+		}
+
+		_, addError := site.AddVoters(root, id, []string{carol})
+		actual := permissions{
+			edit:        site.Edit(root, id, "Changed?", yesNo) == nil,
+			addVoter:    addError == nil,
+			removeVoter: site.RemoveVoter(root, id, bob) == nil,
+			setPublic:   site.SetResultsPublic(root, id, true) == nil,
+			managers:    site.PromoteManager(root, id, bob) == nil && site.DemoteManager(root, id, bob) == nil,
+		}
+		if actual != permitted {
+			t.Errorf("%s: permitted = %+v, expected %+v", state, actual, permitted)
+		}
+	}
+}
+
+func TestVotersStayFrozenAfterReopen(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateClosed)
+	must(t, site.Reopen(alice, id))
+	_, err := site.AddVoters(alice, id, []string{bob})
+	expectError(t, "add after reopen", err, ErrVotersFrozen)
+}
+
+func TestOnlyOneIssueIsActive(t *testing.T) {
+	for _, state := range []State{StateDraft, StateOpen, StateClosed} {
+		site := newTestSite(t)
+		site.issueIn(t, state)
+		_, err := site.Create(root, "Another?", yesNo)
+		expectError(t, "create beside "+string(state), err, ErrIssueActive)
+	}
+	site := newTestSite(t)
+	site.issueIn(t, StateArchived)
+	if issue, err := site.Create(root, "Another?", yesNo); err != nil || issue.ID != "2" {
+		t.Errorf("issue %q, error %v", issue.ID, err)
+	}
+}
+
+func TestOpenRefusesIncompleteWording(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	for description, wording := range map[string]struct {
+		text    string
+		options []string
+	}{
+		"no text":         {" ", yesNo},
+		"no options":      {"Shall we?", nil},
+		"one option":      {"Shall we?", []string{"Yes"}},
+		"blank option":    {"Shall we?", []string{"Yes", " "}},
+		"repeated option": {"Shall we?", []string{"Yes", "No", "yes "}},
+	} {
+		must(t, site.Edit(alice, id, wording.text, wording.options))
+		if site.Open(alice, id) == nil {
+			t.Fatalf("%s: issue was opened", description)
+		}
+	}
+	must(t, site.Edit(alice, id, " Shall we? ", []string{" Yes ", "No"}))
+	must(t, site.Open(alice, id))
+	if issue := site.mustFind(t, id); issue.Text != "Shall we?" || !slices.Equal(issue.Options, yesNo) {
+		t.Errorf("wording was not tidied: %q %q", issue.Text, issue.Options)
+	}
+}
+
+// TestOnlyAdministratorsAndManagersMakeChanges tries every action as people who
+// have no right to it, including a voter on the issue.
+func TestOnlyAdministratorsAndManagersMakeChanges(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	_, err := site.AddVoters(root, id, []string{bob})
+	must(t, err)
+
+	attempt := func(actor, id string) map[string]error {
+		_, addError := site.AddVoters(actor, id, []string{carol})
+		return map[string]error{
+			"edit": site.Edit(actor, id, "x", yesNo), "open": site.Open(actor, id), "close": site.Close(actor, id),
+			"reopen": site.Reopen(actor, id), "archive": site.Archive(actor, id),
+			"publish": site.SetResultsPublic(actor, id, true), "add voter": addError,
+			"remove voter": site.RemoveVoter(actor, id, bob), "promote": site.PromoteManager(actor, id, actor),
+			"demote": site.DemoteManager(actor, id, alice),
+		}
+	}
+	for _, actor := range []string{bob, carol, stranger, ""} {
+		for name, err := range attempt(actor, id) {
+			expectError(t, name+" by "+actor, err, ErrNotPermitted)
+		}
+	}
+	for name, err := range attempt(root, "99") {
+		expectError(t, name+" on an absent issue", err, ErrNotPermitted)
+	}
+
+	// Managing one issue does not include creating another.
+	_, err = site.Create(alice, "Another?", yesNo)
+	expectError(t, "create by a manager", err, ErrNotPermitted)
+}
+
+func TestListsAcceptOnlySiteUsers(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	_, err := site.AddVoters(alice, id, []string{bob, stranger})
+	expectError(t, "add stranger as voter", err, roles.ErrNotSiteUser)
+	expectError(t, "promote stranger", site.PromoteManager(alice, id, stranger), roles.ErrNotSiteUser)
+	if voters := site.mustFind(t, id).Voters; len(voters) != 0 {
+		t.Errorf("part of a refused list was added: %v", voters)
+	}
+}
+
+func TestAddVotersReportsOnlyNewOnes(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateOpen)
+	_, err := site.AddVoters(alice, id, []string{bob})
+	must(t, err)
+	added, err := site.AddVoters(alice, id, []string{bob, carol, carol})
+	if err != nil || !slices.Equal(added, []string{carol}) {
+		t.Errorf("added %v, error %v", added, err)
+	}
+}
+
+func TestRemovedSiteUserLosesManagerRights(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	must(t, site.directory.RemoveUser(root, alice))
+	expectError(t, "former manager", site.Open(alice, id), ErrNotPermitted)
+	if err := site.DemoteManager(root, id, alice); err != nil {
+		t.Errorf("a former site user could not be demoted: %v", err)
+	}
+}
+
+func TestVoterCannotBeRemovedFromSiteUntilArchive(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	_, err := site.AddVoters(alice, id, []string{bob})
+	must(t, err)
+	for _, step := range []func(actor, id string) error{site.Open, site.Close, site.Archive} {
+		expectError(t, "remove an active voter", site.directory.RemoveUser(root, bob), roles.ErrActiveVoter)
+		must(t, step(alice, id))
+	}
+	must(t, site.directory.RemoveUser(root, bob))
+}
+
+func TestReturnedIssuesAreCopies(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	site.mustFind(t, id).Managers[0] = stranger
+	site.All()[0].Options[0] = "Altered"
+	if issue := site.mustFind(t, id); issue.Managers[0] != alice || issue.Options[0] != "Yes" {
+		t.Error("altering a returned issue altered the registry")
+	}
+}
+
+func TestEveryChangeIsAudited(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	_, err := site.AddVoters(alice, id, []string{bob, carol})
+	must(t, err)
+	must(t, site.RemoveVoter(alice, id, carol))
+	must(t, site.Edit(alice, id, "Really?", yesNo))
+	must(t, site.Open(alice, id))
+	must(t, site.Close(alice, id))
+	must(t, site.Reopen(alice, id))
+	must(t, site.Close(alice, id))
+	must(t, site.SetResultsPublic(alice, id, true))
+	must(t, site.SetResultsPublic(alice, id, true)) // No change, so no entry.
+	must(t, site.SetResultsPublic(alice, id, false))
+	must(t, site.DemoteManager(alice, id, alice))
+	must(t, site.Archive(root, id))
+
+	entries, err := site.log.ForIssue(id)
+	must(t, err)
+	var events []audit.Event
+	for _, entry := range entries {
+		events = append(events, entry.Event)
+	}
+	expected := []audit.Event{
+		{Actor: root, Action: audit.ActionCreateIssue, Detail: "Shall we?\n1. Yes\n2. No"},
+		{Actor: root, Action: audit.ActionPromoteIssueManager, Targets: []string{alice}},
+		{Actor: alice, Action: audit.ActionAddVoters, Targets: []string{bob, carol}},
+		{Actor: alice, Action: audit.ActionRemoveVoters, Targets: []string{carol}},
+		{Actor: alice, Action: audit.ActionEditIssue, Detail: "Really?\n1. Yes\n2. No"},
+		{Actor: alice, Action: audit.ActionOpenIssue},
+		{Actor: alice, Action: audit.ActionCloseIssue},
+		{Actor: alice, Action: audit.ActionReopenIssue},
+		{Actor: alice, Action: audit.ActionCloseIssue},
+		{Actor: alice, Action: audit.ActionMakeResultsPublic},
+		{Actor: alice, Action: audit.ActionMakeResultsPrivate},
+		{Actor: alice, Action: audit.ActionDemoteIssueManager, Targets: []string{alice}},
+		{Actor: root, Action: audit.ActionArchiveIssue},
+	}
+	for position := range expected {
+		expected[position].IssueID = id
+	}
+	if !reflect.DeepEqual(events, expected) {
+		t.Errorf("events = %+v, expected %+v", events, expected)
+	}
+}
+
+// TestNothingChangesUnlessAudited replaces the audit file with a directory, so
+// that writing to it fails.
+func TestNothingChangesUnlessAudited(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	auditFile := filepath.Join(site.path, "audit/audit.jsonl.enc")
+	must(t, os.Remove(auditFile))
+	must(t, os.Mkdir(auditFile, 0o700))
+	if site.Open(alice, id) == nil {
+		t.Error("the issue was opened without an audit entry")
+	}
+	if state := site.mustFind(t, id).State; state != StateDraft {
+		t.Errorf("state = %s", state)
+	}
+}
+
+// TestSiteRemovalAndVoterAdditionExclude races the two changes that must not both
+// succeed. It would also hang if they took their locks in different orders.
+func TestSiteRemovalAndVoterAdditionExclude(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	for range 20 {
+		var addError, removeError error
+		var workers sync.WaitGroup
+		workers.Go(func() { _, addError = site.AddVoters(alice, id, []string{bob}) })
+		workers.Go(func() { removeError = site.directory.RemoveUser(root, bob) })
+		workers.Wait()
+
+		if (addError == nil) == (removeError == nil) {
+			t.Fatalf("add error %v, remove error %v; exactly one must succeed", addError, removeError)
+		}
+		if addError == nil {
+			must(t, site.RemoveVoter(alice, id, bob))
+		} else {
+			_, err := site.directory.AddUsers(root, []string{bob})
+			must(t, err)
+		}
+	}
+}
+
+func TestLoadRefusesTwoActiveIssues(t *testing.T) {
+	site := newTestSite(t)
+	for _, id := range []string{"1", "2"} {
+		must(t, site.store.WriteJSON(storeName(id), Issue{ID: id, State: StateDraft}))
+	}
+	if _, err := OpenRegistry(site.store, site.log, site.directory); err == nil {
+		t.Error("two active issues were accepted")
+	}
+}

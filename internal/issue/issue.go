@@ -1,0 +1,108 @@
+package issue
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"vote.techlab.csun.edu/votingapp/internal/roles"
+)
+
+// State is a stage in an issue's life: draft → open ⇄ closed → archived.
+type State string
+
+const (
+	// StateDraft allows the wording and voter list to be changed freely.
+	StateDraft State = "draft"
+	// StateOpen accepts votes.
+	StateOpen State = "open"
+	// StateClosed shows results. The issue can be reopened.
+	StateClosed State = "closed"
+	// StateArchived is final. Nothing about the issue can change.
+	StateArchived State = "archived"
+)
+
+// minimumOptions is the fewest options that make a choice (ISS-14).
+const minimumOptions = 2
+
+// Issue is one question put to a vote. It must never hold anything about ballots
+// or about who has voted: managers can see everything in it.
+type Issue struct {
+	// ID is the issue's number, counting from 1 in order of creation.
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	// Options are the choices offered. A ballot refers to an option by its
+	// position, which cannot change because the wording is frozen at first open.
+	Options []string `json:"options"`
+	State   State    `json:"state"`
+	// ClosedBefore becomes true at the first close and stays true. Since results
+	// have then been seen, no voter may be added even after a reopen (ISS-15).
+	ClosedBefore bool `json:"closedBefore"`
+	// ResultsPublic lets anyone see the results once the issue is closed.
+	ResultsPublic bool `json:"resultsPublic"`
+	// Managers and Voters are normalised addresses in alphabetical order.
+	Managers []string `json:"managers"`
+	Voters   []string `json:"voters"`
+}
+
+// MembershipOf returns the roles that this issue's own lists give a person.
+func (issue Issue) MembershipOf(emailAddress string) roles.Membership {
+	return roles.Membership{
+		Manager: slices.Contains(issue.Managers, emailAddress),
+		Voter:   slices.Contains(issue.Voters, emailAddress),
+	}
+}
+
+// acceptsNewVoters reports whether voters may still be added (ISS-9, ISS-15).
+func (issue Issue) acceptsNewVoters() bool {
+	return issue.State == StateDraft || (issue.State == StateOpen && !issue.ClosedBefore)
+}
+
+// clone returns a copy that shares no lists with the original.
+func (issue Issue) clone() Issue {
+	issue.Options = slices.Clone(issue.Options)
+	issue.Managers = slices.Clone(issue.Managers)
+	issue.Voters = slices.Clone(issue.Voters)
+	return issue
+}
+
+// setWording replaces the text and options, without surrounding blank space. An
+// unfinished wording is accepted here and refused when the issue is opened.
+func (issue *Issue) setWording(text string, options []string) {
+	issue.Text = strings.TrimSpace(text)
+	issue.Options = make([]string, 0, len(options))
+	for _, option := range options {
+		issue.Options = append(issue.Options, strings.TrimSpace(option))
+	}
+}
+
+// checkWording reports why the wording cannot be put to a vote, or nil.
+func (issue Issue) checkWording() error {
+	if issue.Text == "" {
+		return errors.New("the issue has no text")
+	}
+	if len(issue.Options) < minimumOptions {
+		return fmt.Errorf("the issue needs at least %d options", minimumOptions)
+	}
+	for position, option := range issue.Options {
+		if option == "" {
+			return fmt.Errorf("option %d is blank", position+1)
+		}
+		isSameOption := func(earlier string) bool { return strings.EqualFold(earlier, option) }
+		if slices.ContainsFunc(issue.Options[:position], isSameOption) {
+			return fmt.Errorf("option %q appears more than once", option)
+		}
+	}
+	return nil
+}
+
+// describeWording renders the text and numbered options for the audit log.
+func (issue Issue) describeWording() string {
+	var description strings.Builder
+	description.WriteString(issue.Text)
+	for position, option := range issue.Options {
+		fmt.Fprintf(&description, "\n%d. %s", position+1, option)
+	}
+	return description.String()
+}

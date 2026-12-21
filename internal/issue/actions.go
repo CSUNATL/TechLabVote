@@ -1,0 +1,223 @@
+package issue
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"vote.techlab.csun.edu/votingapp/internal/audit"
+	"vote.techlab.csun.edu/votingapp/internal/roles"
+)
+
+// Create adds a draft issue and returns it. Only administrators may do this, and
+// only when every earlier issue is archived (ISS-12). The wording may be
+// unfinished; it is checked when the issue is opened.
+func (registry *Registry) Create(actor, text string, options []string) (Issue, error) {
+	var created Issue
+	err := registry.directory.WhileUnchanged(func(identify roles.Identifier) error {
+		if !identify(actor).MayAdministerSite() {
+			return ErrNotPermitted
+		}
+		registry.mutex.Lock()
+		defer registry.mutex.Unlock()
+
+		count := len(registry.issues)
+		if count > 0 && registry.issues[count-1].State != StateArchived {
+			return ErrIssueActive
+		}
+
+		issue := Issue{ID: strconv.Itoa(count + 1), State: StateDraft}
+		issue.setWording(text, options)
+		event := audit.Event{
+			Actor:   actor,
+			Action:  audit.ActionCreateIssue,
+			IssueID: issue.ID,
+			Detail:  issue.describeWording(),
+		}
+		if err := registry.recordAndSave(event, issue); err != nil {
+			return err
+		}
+		registry.issues = append(registry.issues, issue)
+		created = issue.clone()
+		return nil
+	})
+	return created, err
+}
+
+// Edit replaces the wording of a draft. Once an issue has been opened its wording
+// is frozen for good, because it never returns to draft (ISS-7).
+func (registry *Registry) Edit(actor, id, text string, options []string) error {
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		if issue.State != StateDraft {
+			return audit.Event{}, ErrWrongState
+		}
+		issue.setWording(text, options)
+		return audit.Event{Action: audit.ActionEditIssue, Detail: issue.describeWording()}, nil
+	})
+}
+
+// Open starts voting on a draft whose wording is complete.
+func (registry *Registry) Open(actor, id string) error {
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		if err := issue.moveState(StateDraft, StateOpen); err != nil {
+			return audit.Event{}, err
+		}
+		return audit.Event{Action: audit.ActionOpenIssue}, issue.checkWording()
+	})
+}
+
+// Close ends voting, which makes the results visible.
+func (registry *Registry) Close(actor, id string) error {
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		issue.ClosedBefore = true
+		return audit.Event{Action: audit.ActionCloseIssue}, issue.moveState(StateOpen, StateClosed)
+	})
+}
+
+// Reopen resumes voting on a closed issue, keeping the votes already cast.
+func (registry *Registry) Reopen(actor, id string) error {
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		return audit.Event{Action: audit.ActionReopenIssue}, issue.moveState(StateClosed, StateOpen)
+	})
+}
+
+// Archive makes a closed issue permanent and allows a new one to be created.
+func (registry *Registry) Archive(actor, id string) error {
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		return audit.Event{Action: audit.ActionArchiveIssue}, issue.moveState(StateClosed, StateArchived)
+	})
+}
+
+// SetResultsPublic decides whether anyone, or only the people concerned, may see
+// the results once the issue is closed. It cannot be changed after archiving.
+func (registry *Registry) SetResultsPublic(actor, id string, public bool) error {
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		if issue.State == StateArchived {
+			return audit.Event{}, ErrWrongState
+		}
+		if issue.ResultsPublic == public {
+			return audit.Event{}, nil
+		}
+		issue.ResultsPublic = public
+		if public {
+			return audit.Event{Action: audit.ActionMakeResultsPublic}, nil
+		}
+		return audit.Event{Action: audit.ActionMakeResultsPrivate}, nil
+	})
+}
+
+// AddVoters gives site users a vote on the issue and returns those who did not
+// have one already. If anyone named is not a site user, nobody is added.
+func (registry *Registry) AddVoters(actor, id string, emailAddresses []string) (added []string, err error) {
+	err = registry.change(actor, id, func(issue *Issue, identify roles.Identifier) (audit.Event, error) {
+		if err := issue.checkVotersMayBeAdded(); err != nil {
+			return audit.Event{}, err
+		}
+		if err := requireSiteUsers(emailAddresses, identify); err != nil {
+			return audit.Event{}, err
+		}
+		for _, emailAddress := range emailAddresses {
+			if !slices.Contains(issue.Voters, emailAddress) {
+				issue.Voters = append(issue.Voters, emailAddress)
+				added = append(added, emailAddress)
+			}
+		}
+		if len(added) == 0 {
+			return audit.Event{}, nil
+		}
+		slices.Sort(issue.Voters)
+		return audit.Event{Action: audit.ActionAddVoters, Targets: added}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return added, nil
+}
+
+// RemoveVoter takes a person's vote away. It is possible only in a draft: later,
+// a ballot they had cast could be neither found nor withdrawn (ISS-10).
+func (registry *Registry) RemoveVoter(actor, id, emailAddress string) error {
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		if issue.State != StateDraft {
+			return audit.Event{}, ErrWrongState
+		}
+		if !issue.MembershipOf(emailAddress).Voter {
+			return audit.Event{}, fmt.Errorf("%s is not a voter on this issue", emailAddress)
+		}
+		issue.Voters = withoutAddress(issue.Voters, emailAddress)
+		return audit.Event{Action: audit.ActionRemoveVoters, Targets: []string{emailAddress}}, nil
+	})
+}
+
+// PromoteManager makes a site user a manager of the issue.
+func (registry *Registry) PromoteManager(actor, id, emailAddress string) error {
+	return registry.change(actor, id, func(issue *Issue, identify roles.Identifier) (audit.Event, error) {
+		if issue.State == StateArchived {
+			return audit.Event{}, ErrWrongState
+		}
+		if err := requireSiteUsers([]string{emailAddress}, identify); err != nil {
+			return audit.Event{}, err
+		}
+		if issue.MembershipOf(emailAddress).Manager {
+			return audit.Event{}, fmt.Errorf("%s is already a manager of this issue", emailAddress)
+		}
+		issue.Managers = append(issue.Managers, emailAddress)
+		slices.Sort(issue.Managers)
+		return audit.Event{Action: audit.ActionPromoteIssueManager, Targets: []string{emailAddress}}, nil
+	})
+}
+
+// DemoteManager withdraws a manager's rights over the issue. Managers may demote
+// each other and themselves. The person need not still be a site user.
+func (registry *Registry) DemoteManager(actor, id, emailAddress string) error {
+	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
+		if issue.State == StateArchived {
+			return audit.Event{}, ErrWrongState
+		}
+		if !issue.MembershipOf(emailAddress).Manager {
+			return audit.Event{}, fmt.Errorf("%s is not a manager of this issue", emailAddress)
+		}
+		issue.Managers = withoutAddress(issue.Managers, emailAddress)
+		return audit.Event{Action: audit.ActionDemoteIssueManager, Targets: []string{emailAddress}}, nil
+	})
+}
+
+// moveState changes the state, refusing if the issue is not in the state from.
+func (issue *Issue) moveState(from, to State) error {
+	if issue.State != from {
+		return ErrWrongState
+	}
+	issue.State = to
+	return nil
+}
+
+// checkVotersMayBeAdded distinguishes the two reasons for refusing new voters.
+func (issue Issue) checkVotersMayBeAdded() error {
+	if issue.acceptsNewVoters() {
+		return nil
+	}
+	if issue.State == StateArchived {
+		return ErrWrongState
+	}
+	return ErrVotersFrozen
+}
+
+// requireSiteUsers returns an error naming everyone who is not a site user.
+func requireSiteUsers(emailAddresses []string, identify roles.Identifier) error {
+	var strangers []string
+	for _, emailAddress := range emailAddresses {
+		if !identify(emailAddress).SiteUser {
+			strangers = append(strangers, emailAddress)
+		}
+	}
+	if len(strangers) > 0 {
+		return fmt.Errorf("%s: %w", strings.Join(strangers, ", "), roles.ErrNotSiteUser)
+	}
+	return nil
+}
+
+// withoutAddress returns the list with one address left out.
+func withoutAddress(emailAddresses []string, unwanted string) []string {
+	return slices.DeleteFunc(emailAddresses, func(emailAddress string) bool { return emailAddress == unwanted })
+}

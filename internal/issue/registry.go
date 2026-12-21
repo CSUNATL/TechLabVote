@@ -1,0 +1,172 @@
+// Package issue keeps the issues put to a vote and enforces the rules for changing
+// them: who may act, in which state, and that only one issue is active at a time.
+package issue
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"sync"
+
+	"vote.techlab.csun.edu/votingapp/internal/audit"
+	"vote.techlab.csun.edu/votingapp/internal/roles"
+	"vote.techlab.csun.edu/votingapp/internal/store"
+)
+
+// Reasons for refusing a change. Their texts are suitable for showing to the
+// person who asked.
+var (
+	// ErrNotPermitted also covers issues that do not exist, so that the answer
+	// tells an outsider nothing (AUTH-6).
+	ErrNotPermitted = errors.New("you may not do this, or there is no such issue")
+	ErrIssueActive  = errors.New("the current issue must be archived before a new one is created")
+	ErrWrongState   = errors.New("not possible in the issue's present state")
+	ErrVotersFrozen = errors.New("voters cannot be added once the issue has been closed for the first time")
+)
+
+// Registry holds all issues. Its methods may be called concurrently. Issues it
+// returns are copies.
+type Registry struct {
+	store     *store.Store
+	auditLog  *audit.Log
+	directory *roles.Directory
+
+	// mutex must be taken inside directory.WhileUnchanged when both are needed.
+	mutex sync.RWMutex
+	// issues are in order of creation. Only the last can be other than archived.
+	// It changes only after the store has.
+	issues []Issue
+}
+
+// OpenRegistry loads all issues, of which there are none on first use.
+//
+// The directory in turn needs this registry's IsActiveVoter. The caller breaks
+// the circle by giving the directory a function that refers to a variable, and
+// assigning the registry to that variable before anything else is called.
+func OpenRegistry(dataStore *store.Store, auditLog *audit.Log, directory *roles.Directory) (*Registry, error) {
+	issues, err := loadIssues(dataStore)
+	if err != nil {
+		return nil, err
+	}
+	return &Registry{store: dataStore, auditLog: auditLog, directory: directory, issues: issues}, nil
+}
+
+// loadIssues reads issues 1, 2, 3, … until there are no more. Issues are never
+// deleted, so the first missing number marks the end.
+func loadIssues(dataStore *store.Store) ([]Issue, error) {
+	var issues []Issue
+	for {
+		id := strconv.Itoa(len(issues) + 1)
+		var stored Issue
+		err := dataStore.ReadJSON(storeName(id), &stored)
+		if errors.Is(err, store.ErrNotFound) {
+			return issues, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("load issue %s: %w", id, err)
+		}
+		if len(issues) > 0 && issues[len(issues)-1].State != StateArchived {
+			return nil, fmt.Errorf("issue %s exists although the one before it is not archived", id)
+		}
+		issues = append(issues, stored)
+	}
+}
+
+// storeName returns the name under which an issue is stored.
+func storeName(id string) string {
+	return "issues/" + id + "/issue.json"
+}
+
+// All returns every issue in order of creation. The caller must decide what the
+// person asking may see.
+func (registry *Registry) All() []Issue {
+	registry.mutex.RLock()
+	defer registry.mutex.RUnlock()
+	copies := make([]Issue, 0, len(registry.issues))
+	for _, issue := range registry.issues {
+		copies = append(copies, issue.clone())
+	}
+	return copies
+}
+
+// Find returns one issue, or false if there is none with that identifier. The
+// caller must decide what the person asking may see.
+func (registry *Registry) Find(id string) (Issue, bool) {
+	registry.mutex.RLock()
+	defer registry.mutex.RUnlock()
+	position, found := registry.position(id)
+	if !found {
+		return Issue{}, false
+	}
+	return registry.issues[position].clone(), true
+}
+
+// IsActiveVoter reports whether a person is a voter on an issue that is not
+// archived. It has the form of a roles.ActiveVoterCheck and never fails.
+func (registry *Registry) IsActiveVoter(emailAddress string) (bool, error) {
+	registry.mutex.RLock()
+	defer registry.mutex.RUnlock()
+	for _, issue := range registry.issues {
+		if issue.State != StateArchived && issue.MembershipOf(emailAddress).Voter {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// position returns where an issue is in the list. The caller must hold the mutex.
+func (registry *Registry) position(id string) (int, bool) {
+	for position, issue := range registry.issues {
+		if issue.ID == id {
+			return position, true
+		}
+	}
+	return 0, false
+}
+
+// updater alters an issue, or returns an error to refuse. It returns the audit
+// event describing what it did, without actor and issue identifier. An event with
+// no action means that there was nothing to change.
+type updater func(issue *Issue, identify roles.Identifier) (audit.Event, error)
+
+// change applies update to one issue on behalf of actor, who must be an
+// administrator or a manager of that issue. The audit entry is written before the
+// change is stored; if it cannot be, nothing changes.
+func (registry *Registry) change(actor, id string, update updater) error {
+	return registry.directory.WhileUnchanged(func(identify roles.Identifier) error {
+		registry.mutex.Lock()
+		defer registry.mutex.Unlock()
+
+		position, found := registry.position(id)
+		if !found {
+			return ErrNotPermitted
+		}
+		changed := registry.issues[position].clone()
+		if !identify(actor).MayAdministerIssue(changed.MembershipOf(actor)) {
+			return ErrNotPermitted
+		}
+
+		event, err := update(&changed, identify)
+		if err != nil || event.Action == "" {
+			return err
+		}
+		event.Actor = actor
+		event.IssueID = id
+		if err := registry.recordAndSave(event, changed); err != nil {
+			return err
+		}
+		registry.issues[position] = changed
+		return nil
+	})
+}
+
+// recordAndSave writes the audit entry and then stores the issue.
+func (registry *Registry) recordAndSave(event audit.Event, issue Issue) error {
+	if err := registry.auditLog.Append(event); err != nil {
+		return err
+	}
+	if err := registry.store.WriteJSON(storeName(issue.ID), issue); err != nil {
+		return fmt.Errorf("save issue %s: %w", issue.ID, err)
+	}
+	return nil
+}

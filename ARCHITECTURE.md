@@ -161,6 +161,8 @@ A JSON file downloaded by the voter containing: issue identifier, ballot key pai
 | View tally or turnout while `open` | No | No | No | No |
 | Read audit log | All | Own issues | No | No |
 
+Site users and issues each have a lock. Where both are needed, the site user lock is always taken first. This keeps a person from being removed as a site user at the moment they are added as a voter.
+
 State machine: `draft → open ⇄ closed → archived`. `archived` is terminal. At most one issue is outside `archived` at any time (ISS-12); the storage layout stays per-issue so this limit can be lifted later without migration.
 
 Public results are served without a session. The handler returns only the issue text, the choice text, and the counts, and only for issues that are `public` and `closed` or `archived`.
@@ -174,7 +176,7 @@ data/
   lock                               single-instance lock (flock)
   site/users.json.enc                email, administrator flag
   audit/audit.jsonl.enc              append-only, hash-chained
-  issues/<issue-id>/
+  issues/<issue-id>/                 numbered 1, 2, 3, … in order of creation
     issue.json.enc                   text, options, state, public flag, managers, voters
     signing-key.enc                  issue RSA private key; deleted at archive
     issuance.json.enc                voter email → blinded value, blind signature; deleted at archive
@@ -235,7 +237,7 @@ internal/store/       encrypted atomic JSON file store
 internal/email/       the one normal form of an email address
 internal/auth/        OIDC login, sessions, anti-forgery tokens
 internal/roles/       site user list, administrators, authorisation decisions (table in section 5)
-internal/issue/       issue state machine, voter and manager lists
+internal/issue/       issue wording, state machine, voter and manager lists
 internal/credential/  blind-signature issuance
 internal/ballot/      ballot verification, storage, tally
 internal/audit/       hash-chained audit log
