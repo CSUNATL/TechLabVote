@@ -44,6 +44,36 @@ async function perform(progress, action) {
   }
 }
 
+// Bounds of the random delay before a ballot is sent, in seconds. Longer delays
+// hide a ballot among more others, but more voters may leave before it is sent.
+const shortestDelay = 10;
+const longestDelay = 60;
+
+// randomDelay returns a delay in seconds, chosen with the browser's cryptographic
+// random numbers so that the server cannot predict it.
+function randomDelay() {
+  const [random] = crypto.getRandomValues(new Uint32Array(1));
+  return shortestDelay + (random % (longestDelay - shortestDelay + 1));
+}
+
+// waitRandomly waits a random time, counting down on the page. Until it ends the
+// browser asks before the page is left, since the vote would not be sent.
+async function waitRandomly() {
+  const keepPageOpen = (event) => event.preventDefault();
+  window.addEventListener("beforeunload", keepPageOpen);
+  try {
+    for (let remaining = randomDelay(); remaining > 0; remaining--) {
+      const unit = remaining === 1 ? "second" : "seconds";
+      status.textContent = `Your vote will be sent in ${remaining} ${unit}. Keep this page open. ` +
+        "The wait makes it harder to tell from network traffic which ballot is yours.";
+      await new Promise((resume) => setTimeout(resume, 1000));
+    }
+  } finally {
+    window.removeEventListener("beforeunload", keepPageOpen);
+  }
+  status.textContent = "Submitting your vote…";
+}
+
 // offerDownload saves text as a file on the voter's computer.
 function offerDownload(text, name) {
   const link = document.createElement("a");
@@ -57,8 +87,8 @@ function offerDownload(text, name) {
 voteForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const option = Number(new FormData(voteForm).get("option"));
-  perform("Submitting your vote…", async () => {
-    await castVote(issue, voter, token, option);
+  perform("Preparing your ballot…", async () => {
+    await castVote(issue, voter, token, option, waitRandomly);
     return "Your vote was accepted. Save your ballot key below if you may want to change it from another browser.";
   });
 });

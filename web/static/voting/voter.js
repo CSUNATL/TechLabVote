@@ -23,7 +23,12 @@ export async function findBallot(issue, voter) {
 
 // castVote casts the voter's first vote or changes it. It can be repeated after any
 // failure: every step that must not be lost is stored before the next begins.
-export function castVote(issue, voter, token, option) {
+//
+// waitBeforeSending is awaited just before the ballot is sent. The page uses it for
+// a random delay, so that the anonymous ballot does not arrive right after this
+// voter's identified requests, from the same address. Whoever watches the network
+// then cannot pair the two by timing alone, if others vote in the meantime.
+export function castVote(issue, voter, token, option, waitBeforeSending) {
   // Only one tab at a time, or two tabs could each make a ballot key for the one
   // credential the voter can have.
   return navigator.locks.request("techlab-vote", async () => {
@@ -35,6 +40,7 @@ export function castVote(issue, voter, token, option) {
     if (ballot.credential === undefined) {
       ballot = await obtainCredential(issue, voter, token, ballot);
     }
+    await waitBeforeSending();
     const counter = await deliverVote(issue, ballot, option);
     await saveBallot(issue, voter, { ...ballot, option, counter });
   });

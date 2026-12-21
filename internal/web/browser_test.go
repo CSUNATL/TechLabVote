@@ -1,7 +1,9 @@
 package web
 
 import (
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -100,5 +102,39 @@ func TestStaticFilesAreNotDownloadedTwice(t *testing.T) {
 	}
 	if listing := person.get("/static/"); listing.status != http.StatusNotFound {
 		t.Errorf("directory listing: status %d", listing.status)
+	}
+}
+
+func TestStaticFilesAreCompressedForBrowsersThatAcceptIt(t *testing.T) {
+	site := newTestSite(t)
+	fetch := func(acceptEncoding string) result {
+		request, err := http.NewRequest(http.MethodGet, site.server.URL+"/static/voting/voter.js", nil)
+		must(t, err)
+		// Set explicitly, so that Go's client does not ask for and undo compression.
+		request.Header.Set("Accept-Encoding", acceptEncoding)
+		return site.newBrowser(t).send(request)
+	}
+	plain := fetch("identity")
+	if plain.header.Get("Content-Encoding") != "" || !strings.Contains(plain.body, "castVote") {
+		t.Errorf("plain form: encoding %q", plain.header.Get("Content-Encoding"))
+	}
+	for _, refusing := range []string{"gzip;q=0", "br, gzip; q=0.0", "gzip;q=nonsense"} {
+		if fetch(refusing).header.Get("Content-Encoding") != "" {
+			t.Errorf("%q: compressed although refused", refusing)
+		}
+	}
+	compressed := fetch("br, gzip;q=0.5")
+	if compressed.header.Get("Content-Encoding") != "gzip" || compressed.header.Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("compressed form: headers %v", compressed.header)
+	}
+	if compressed.header.Get("ETag") == plain.header.Get("ETag") {
+		t.Error("both forms have the same tag")
+	}
+	reader, err := gzip.NewReader(strings.NewReader(compressed.body))
+	must(t, err)
+	unpacked, err := io.ReadAll(reader)
+	must(t, err)
+	if string(unpacked) != plain.body {
+		t.Error("the compressed form differs from the file")
 	}
 }

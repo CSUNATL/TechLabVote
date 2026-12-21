@@ -1,9 +1,6 @@
 package web
 
 import (
-	"crypto/sha256"
-	"fmt"
-	"io/fs"
 	"net/http"
 	"runtime/debug"
 	"strings"
@@ -16,33 +13,6 @@ import (
 // 'wasm-unsafe-eval', which permits WebAssembly but not JavaScript evaluation.
 const contentSecurityPolicy = "default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; " +
 	"connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
-// newStaticHandler serves the files under static/. Each has a tag made from its
-// contents, so that browsers download it again only when it has changed.
-func newStaticHandler(files fs.FS) (http.Handler, error) {
-	tags := make(map[string]string)
-	err := fs.WalkDir(files, "static", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		contents, err := fs.ReadFile(files, path)
-		tags["/"+path] = fmt.Sprintf("\"%x\"", sha256.Sum256(contents))
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	fileServer := http.FileServerFS(files)
-	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		tag, exists := tags[request.URL.Path]
-		if !exists {
-			http.NotFound(response, request) // Also hides directory listings.
-			return
-		}
-		response.Header().Set("ETag", tag)
-		fileServer.ServeHTTP(response, request)
-	}), nil
-}
 
 // withSecurityHeaders adds the headers that restrict what browsers do with the
 // site's pages. Only static files may be kept by the browser, after checking that

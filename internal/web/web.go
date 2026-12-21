@@ -48,7 +48,7 @@ func New(parts Parts) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	static, err := newStaticHandler(assets.Files)
+	static, err := newStaticHandler()
 	if err != nil {
 		return nil, fmt.Errorf("load static files: %w", err)
 	}
