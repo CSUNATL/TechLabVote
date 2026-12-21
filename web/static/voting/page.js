@@ -13,6 +13,7 @@ const saveForm = document.getElementById("save-form");
 const restoreForm = document.getElementById("restore-form");
 const forgetButton = document.getElementById("forget-ballot");
 const keyStatus = document.getElementById("key-status");
+const keySection = document.getElementById("key-section");
 const buttons = panel.querySelectorAll("button");
 
 // howToChange tells voters where a vote can be changed, since only the ballot key
@@ -32,6 +33,8 @@ async function showBallot() {
   hasCredential ||= hasBallot;
   const mustRestore = hasCredential && !hasBallot && !hasUnfinishedVote;
   voteForm.hidden = mustRestore;
+  // A voter who has never voted has no key file, so the section would only puzzle.
+  keySection.hidden = !hasBallot && !mustRestore;
   saveForm.hidden = !hasBallot;
   restoreForm.hidden = hasBallot;
   keyStatus.textContent = hasBallot ? "Your ballot key is in this browser." : "There is no ballot key in this browser.";

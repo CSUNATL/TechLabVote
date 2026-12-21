@@ -400,7 +400,7 @@ func TestLoginLeadsToVoting(t *testing.T) {
 
 	admin.mustPost("/u/issues/1/open", nil)
 	ballot := voter.get("/u/")
-	expectContains(t, ballot, "<h2>Vote:</h2>", "paint", "Submit vote", "Your ballot key file", "/static/voting/page.js")
+	expectContains(t, ballot, "<h2>Vote:</h2>", "paint", "Submit vote", `id="key-section" hidden`, "/static/voting/page.js")
 	expectLacks(t, ballot, "<h1>")
 	expectLacks(t, ballot, alice, "Close voting", "/audit", ">Manage<", ">Admin<")
 	expectContains(t, manager.get("/u/"), "no issue open for you")
