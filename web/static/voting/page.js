@@ -125,7 +125,7 @@ saveForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const passphrase = saveForm.elements.passphrase;
   perform(keyStatus, "Preparing the file…", async () => {
-    offerDownload(await exportBallot(issue, voter, passphrase.value), `ballot-key-issue-${issue}.json`);
+    offerDownload(await exportBallot(issue, voter, passphrase.value), `ballot-access-key-issue-${issue}.json`);
     passphrase.value = "";
     return "Your ballot access key was saved as a file. Whoever has it can change your vote.";
   });
