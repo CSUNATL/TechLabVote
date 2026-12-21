@@ -40,6 +40,8 @@ type site struct {
 	Parts
 	logger *slog.Logger
 	pages  pageSet
+	// keyRequests and ballotRequests limit the anonymous endpoints.
+	keyRequests, ballotRequests *rateLimiter
 }
 
 // New returns the handler for the whole site.
@@ -52,7 +54,11 @@ func New(parts Parts) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load static files: %w", err)
 	}
-	site := &site{Parts: parts, logger: parts.Logger, pages: pages}
+	site := &site{
+		Parts: parts, logger: parts.Logger, pages: pages,
+		keyRequests:    newRateLimiter(keyRequestsPerMinute),
+		ballotRequests: newRateLimiter(ballotRequestsPerMinute),
+	}
 
 	parts.Login.ShowMessage = func(response http.ResponseWriter, status int, title, message string) {
 		site.showMessage(response, status, nil, title, message)
@@ -66,8 +72,8 @@ func New(parts Parts) (http.Handler, error) {
 	routes.Handle("GET /static/", static)
 	routes.HandleFunc("GET "+auth.LoginPath, parts.Login.BeginLogin)
 	routes.HandleFunc("GET "+auth.CallbackPath, parts.Login.CompleteLogin)
-	routes.HandleFunc("GET /anon/issues/{id}/key", anonymousOnly(site.showSigningKey))
-	routes.HandleFunc("POST /anon/issues/{id}/ballot", anonymousOnly(site.castBallot))
+	routes.HandleFunc("GET /anon/issues/{id}/key", anonymousOnly(site.rateLimited(site.keyRequests, site.showSigningKey)))
+	routes.HandleFunc("POST /anon/issues/{id}/ballot", anonymousOnly(site.rateLimited(site.ballotRequests, site.castBallot)))
 	routes.Handle("/u/", parts.Login.RequireSession(site.memberRoutes()))
 
 	return site.recoverFromPanic(withSecurityHeaders(http.MaxBytesHandler(routes, maximumRequestBytes))), nil

@@ -205,7 +205,7 @@ data/
 - Headers: `Strict-Transport-Security`, `Content-Security-Policy` (`default-src 'self'`; `script-src 'self' 'wasm-unsafe-eval'`, which the WebAssembly module requires; no inline script), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, `form-action 'self'` (logging out leaves by a page refresh, since a redirect after a form would be subject to this rule), `Cache-Control: no-store` on all dynamic responses.
 - Static assets are embedded with `go:embed`; nothing is loaded from another origin.
 - **No access log.** Application logs carry no client address and no entry for `/anon/` requests beyond aggregate error counts.
-- Rate limiting on `/anon/` is held in memory only and never written out. An invalid credential is rejected before any disk access.
+- Rate limiting on `/anon/` is held in memory only and never written out. Each client address (IPv6: its /64) has a budget per minute: 120 key requests and 60 ballot requests, refilling steadily. An address is forgotten once its budget has refilled, at most a minute after its last request. Excess requests get 429 with `Retry-After: 60`. The budgets are generous because many voters may share one address behind campus address translation. An invalid credential is rejected before any disk access.
 
 ---
 
