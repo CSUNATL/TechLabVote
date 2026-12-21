@@ -98,6 +98,12 @@ assert.equal(storage.size, 0);
 await assert.rejects(voting.importBallot(issue, first.email, protectedFile, ""), /protected/);
 await assert.rejects(voting.importBallot(issue, first.email, protectedFile, "wrong"), /passphrase is wrong/);
 await assert.rejects(voting.importBallot(issue, first.email, "{}", ""), /not a ballot access key file/);
+assert.equal(JSON.parse(plainFile).format, "TechLab Vote ballot access key");
+// A file saved before the format was renamed still restores.
+const olderFile = JSON.stringify({ ...JSON.parse(plainFile), format: "TechLab Vote ballot key" });
+storage = new Map();
+await voting.importBallot(issue, first.email, olderFile, "");
+storage = new Map();
 await assert.rejects(voting.importBallot("2", first.email, plainFile, ""), Error);
 await voting.importBallot(issue, first.email, protectedFile, "correct horse");
 assert.equal(await optionOf(first), null);

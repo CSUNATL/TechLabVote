@@ -4,7 +4,10 @@
 
 import { fromBase64, toBase64 } from "./bytes.js";
 
-const formatName = "TechLab Vote ballot key";
+const formatName = "TechLab Vote ballot access key";
+// Names under which earlier versions wrote the same format. Files saved with them
+// must still restore.
+const earlierFormatNames = ["TechLab Vote ballot key"];
 const formatVersion = 1;
 // Makes guessing a passphrase slow. The number is stored in the file, so it can be
 // raised later.
@@ -39,7 +42,7 @@ export async function readKeyFile(text, passphrase) {
   } catch {
     throw new Error("This is not a ballot access key file.");
   }
-  if (file === null || file.format !== formatName) {
+  if (file === null || ![formatName, ...earlierFormatNames].includes(file.format)) {
     throw new Error("This is not a ballot access key file.");
   }
   if (file.version !== formatVersion) {
