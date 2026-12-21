@@ -4,16 +4,13 @@
 {{$address := printf "/u/issues/%s" $issue.ID}}
 <p><span class="state">{{$issue.State}}</span> {{if $issue.ResultsPublic}}<span class="state">public results</span>{{end}}</p>
 <div class="wording">{{$issue.Text}}</div>
-{{if .Content.VotingOptions}}
-{{template "voting" .}}
-{{else if .Content.Results}}
+{{if .Content.Results}}
 <h2>Results</h2>
 {{template "counts" .Content.Results}}
 {{else}}
 <ol>{{range $issue.Options}}<li>{{.}}</li>{{end}}</ol>
 {{end}}
 
-{{if .Content.MayAdminister}}
 <p><a href="{{$address}}/audit">Audit log of this issue</a></p>
 
 {{if eq $issue.State "draft"}}
@@ -109,40 +106,4 @@
 </form>
 {{end}}
 </section>
-{{end}}
-{{end}}
-
-{{define "voting"}}
-<noscript><p>Voting needs JavaScript: your browser itself makes your ballot anonymous. Please turn JavaScript on for this site.</p></noscript>
-<section id="voting" hidden data-issue="{{.Content.Issue.ID}}" data-voter="{{.Visitor.Email}}" data-token="{{.Visitor.AntiForgeryToken}}">
-<h2>Your vote</h2>
-<p id="voting-status" role="status"></p>
-<form id="vote-form">
-<fieldset>
-<legend>Choose one option. They are listed in a random order.</legend>
-{{range .Content.VotingOptions}}
-<label class="inline"><input type="radio" name="option" value="{{.Position}}" required> {{.Text}}</label>
-{{end}}
-</fieldset>
-<button>Submit vote</button>
-</form>
-<form id="save-form" hidden>
-<h3>Save your ballot key</h3>
-<p>Your ballot is anonymous, so only this browser can change your vote. To change it from another browser, or if this browser's data is cleared, you need this file. <strong>It cannot be replaced.</strong> Keep it private: whoever has it can change your vote.</p>
-<label for="save-passphrase">Passphrase to protect the file (optional; it cannot be recovered)</label>
-<input type="password" id="save-passphrase" name="passphrase" autocomplete="new-password">
-<button>Save ballot key file</button>
-</form>
-<form id="restore-form" hidden>
-<h3>Already voted from another browser?</h3>
-<label for="restore-file">Ballot key file</label>
-<input type="file" id="restore-file" name="file" accept=".json,application/json" required>
-<label for="restore-passphrase">Passphrase, if the file has one</label>
-<input type="password" id="restore-passphrase" name="passphrase" autocomplete="off">
-<button>Restore ballot key</button>
-</form>
-<p><button type="button" id="forget-ballot" hidden>Remove my ballot from this shared computer</button></p>
-</section>
-<script src="/static/wasm_exec.js" defer></script>
-<script type="module" src="/static/voting/page.js"></script>
 {{end}}

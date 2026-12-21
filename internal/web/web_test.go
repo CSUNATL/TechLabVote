@@ -176,12 +176,13 @@ func (browser *browser) get(path string) result {
 
 var tokenPattern = regexp.MustCompile(`name="anti_forgery_token" value="([^"]+)"`)
 
-// post submits a form with the token found on the home page, as a person would.
+// post submits a form with the token found on a page, as a person would. The
+// results page is used because every site user can see it.
 func (browser *browser) post(path string, form url.Values) result {
 	browser.t.Helper()
-	match := tokenPattern.FindStringSubmatch(browser.get(auth.HomePath).body)
+	match := tokenPattern.FindStringSubmatch(browser.get(memberResultsPath).body)
 	if match == nil {
-		browser.t.Fatal("the home page has no anti-forgery token")
+		browser.t.Fatal("the results page has no anti-forgery token")
 	}
 	values := url.Values{auth.AntiForgeryField: {match[1]}}
 	for name, value := range form {
@@ -303,7 +304,7 @@ func TestResponsesCarrySecurityHeaders(t *testing.T) {
 
 func TestPagesRequireLogin(t *testing.T) {
 	site := newTestSite(t)
-	for _, path := range []string{"/u/", "/u/users", "/u/audit", "/u/issues/1", "/u/issues/1/audit", "/u/nonexistent"} {
+	for _, path := range []string{"/u/", "/u/admin", "/u/results", "/u/users", "/u/audit", "/u/issues/1", "/u/issues/1/audit", "/u/nonexistent"} {
 		if page := site.newBrowser(t).get(path); page.location != auth.LoginPath {
 			t.Errorf("%s: status %d, location %q", path, page.status, page.location)
 		}
@@ -316,7 +317,7 @@ func TestStrangerLearnsNothing(t *testing.T) {
 	site.createIssue(t, site.logIn(t, root))
 	outsider := site.logIn(t, stranger)
 	var pages []result
-	for _, path := range []string{"/u/", "/u/users", "/u/audit", "/u/issues/1", "/u/issues/2"} {
+	for _, path := range []string{"/u/", "/u/admin", "/u/results", "/u/users", "/u/audit", "/u/issues/1", "/u/issues/2"} {
 		pages = append(pages, outsider.get(path))
 	}
 	for _, page := range pages {
@@ -356,7 +357,7 @@ func TestIssueLifeThroughPages(t *testing.T) {
 	site := newTestSite(t)
 	admin := site.logIn(t, root)
 	site.createIssue(t, admin)
-	expectLacks(t, admin.get("/u/"), "Create an issue")
+	expectLacks(t, admin.get(adminPath), "Create draft")
 
 	manager := site.logIn(t, alice)
 	manager.mustPost("/u/issues/1/edit", url.Values{"text": {"Shall we paint it <b>red</b>?"}, "options": {"Yes\nNo\nLater"}})
@@ -368,7 +369,7 @@ func TestIssueLifeThroughPages(t *testing.T) {
 	expectContains(t, archived, "archived", "public results")
 	expectLacks(t, archived, "Reopen voting", "Make manager", "Add voters")
 	expectContains(t, manager.get("/u/issues/1/audit"), "issue.archive", "results.make-public")
-	expectContains(t, admin.get("/u/"), "Create an issue")
+	expectContains(t, admin.get(adminPath), "Create draft", "Past issues", "/u/issues/1")
 }
 
 func TestManagerDemotingThemselvesReturnsHome(t *testing.T) {
@@ -380,22 +381,48 @@ func TestManagerDemotingThemselvesReturnsHome(t *testing.T) {
 	}
 }
 
-func TestVoterSeesOnlyTheQuestion(t *testing.T) {
+// TestLoginLeadsToVoting covers where /u/ leads each kind of person, before and
+// while voting is open.
+func TestLoginLeadsToVoting(t *testing.T) {
 	site := newTestSite(t)
 	admin := site.logIn(t, root)
 	site.createIssue(t, admin)
-	voter := site.logIn(t, bob)
-	if draft := voter.get("/u/issues/1"); draft.status != http.StatusForbidden {
-		t.Errorf("a voter saw a draft: status %d", draft.status)
+	voter, manager := site.logIn(t, bob), site.logIn(t, alice)
+
+	// A draft: nobody votes yet.
+	expectContains(t, voter.get("/u/"), "no issue open for you", "/u/results")
+	expectLacks(t, voter.get("/u/"), "paint", ">Admin<", ">Manage<")
+	expectContains(t, manager.get("/u/"), "no issue open for you", `href="/u/issues/1">Manage<`)
+	if home := admin.get("/u/"); home.location != adminPath {
+		t.Errorf("administrator led to %q", home.location)
 	}
-	expectLacks(t, voter.get("/u/"), "paint")
+	expectContains(t, admin.get(adminPath), ">Admin<", "Manage issue 1", "/u/users", "/u/audit")
 
 	admin.mustPost("/u/issues/1/open", nil)
-	expectContains(t, voter.get("/u/"), "paint", "Voter")
-	page := voter.get("/u/issues/1")
-	expectContains(t, page, "paint", "Yes")
-	expectLacks(t, page, alice, "Close voting", "/audit")
-	for _, path := range []string{"/u/users", "/u/audit", "/u/issues/1/audit"} {
+	ballot := voter.get("/u/")
+	expectContains(t, ballot, "paint", "Submit vote", "/static/voting/page.js")
+	expectLacks(t, ballot, alice, "Close voting", "/audit", ">Manage<", ">Admin<")
+	expectContains(t, manager.get("/u/"), "no issue open for you")
+	if home := admin.get("/u/"); home.location != adminPath {
+		t.Errorf("administrator who is not a voter led to %q", home.location)
+	}
+
+	// An administrator who is a voter votes like anyone else.
+	admin.mustPost("/u/users/add", url.Values{"emails": {"carol@example.edu"}})
+	admin.mustPost("/u/users/promote", url.Values{"email": {"carol@example.edu"}})
+	admin.mustPost("/u/issues/1/voters/add", url.Values{"emails": {"carol@example.edu"}})
+	adminVoter := site.logIn(t, "carol@example.edu").get("/u/")
+	expectContains(t, adminVoter, "Submit vote", ">Admin<")
+	expectLacks(t, adminVoter, "Close voting", bob)
+}
+
+func TestVoterCannotManage(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	site.createIssue(t, admin)
+	admin.mustPost("/u/issues/1/open", nil)
+	voter := site.logIn(t, bob)
+	for _, path := range []string{"/u/admin", "/u/users", "/u/audit", "/u/issues/1", "/u/issues/1/audit"} {
 		if status := voter.get(path).status; status != http.StatusForbidden {
 			t.Errorf("%s: status %d", path, status)
 		}
@@ -403,6 +430,28 @@ func TestVoterSeesOnlyTheQuestion(t *testing.T) {
 	if refused := voter.post("/u/issues/1/close", nil); refused.status != http.StatusForbidden {
 		t.Errorf("a voter closed the issue: status %d", refused.status)
 	}
+}
+
+func TestResultsShowWhatEachMaySee(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	site.createIssue(t, admin)
+	for _, step := range []string{"open", "close"} {
+		admin.mustPost("/u/issues/1/"+step, nil)
+	}
+	admin.mustPost("/u/users/add", url.Values{"emails": {"dave@example.edu"}})
+	outsider := site.logIn(t, "dave@example.edu")
+
+	private := "visible only to this issue"
+	expectContains(t, site.logIn(t, bob).get(memberResultsPath), "paint", private)
+	expectContains(t, admin.get(memberResultsPath), "paint", private)
+	expectLacks(t, outsider.get(memberResultsPath), "paint")
+	expectLacks(t, site.newBrowser(t).get(publicResultsPath), "paint")
+
+	admin.mustPost("/u/issues/1/make-public", nil)
+	expectContains(t, outsider.get(memberResultsPath), "paint")
+	expectLacks(t, outsider.get(memberResultsPath), private)
+	expectContains(t, site.newBrowser(t).get(publicResultsPath), "paint", `href="/results">Results<`)
 }
 
 func TestLogoutThroughPage(t *testing.T) {
@@ -451,7 +500,9 @@ func TestEveryPageShowsVersion(t *testing.T) {
 		"results":         site.newBrowser(t).get("/results"),
 		"not found":       site.newBrowser(t).get("/nonexistent"),
 		"refused login":   site.newBrowser(t).get(auth.CallbackPath),
-		"home":            admin.get("/u/"),
+		"admin":           admin.get(adminPath),
+		"member results":  admin.get(memberResultsPath),
+		"nothing open":    site.logIn(t, bob).get("/u/"),
 		"users":           admin.get("/u/users"),
 		"audit":           admin.get("/u/audit"),
 		"issue":           admin.get("/u/issues/1"),
@@ -491,6 +542,6 @@ func TestVotersSeeOptionsInRandomOrder(t *testing.T) {
 	admin := site.logIn(t, root)
 	site.createIssue(t, admin)
 	admin.mustPost("/u/issues/1/open", nil)
-	expectContains(t, site.logIn(t, bob).get("/u/issues/1"), "random order", `value="1" required> Yes`, `value="2" required> No`)
+	expectContains(t, site.logIn(t, bob).get("/u/"), "random order", `value="1" required> Yes`, `value="2" required> No`)
 	expectContains(t, admin.get("/u/issues/1"), "<ol><li>Yes</li><li>No</li></ol>")
 }

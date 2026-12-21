@@ -1,0 +1,35 @@
+{{define "content"}}
+{{$visitor := .Visitor}}
+<section>
+<h2>Current issue</h2>
+{{if .Content.HasCurrent}}
+{{with .Content.Current}}
+<p><span class="state">{{.State}}</span></p>
+<div class="wording">{{if .Text}}{{.Text}}{{else}}(no text yet){{end}}</div>
+<p><a href="/u/issues/{{.ID}}">Manage issue {{.ID}}</a></p>
+{{end}}
+{{else}}
+<p>There is no current issue. Create one:</p>
+<form method="post" action="/u/issues">
+{{template "token" $visitor}}
+<label for="text">Text</label>
+<textarea id="text" name="text" rows="4" required></textarea>
+<label for="options">Options, one per line</label>
+<textarea id="options" name="options" rows="4"></textarea>
+<button>Create draft</button>
+</form>
+{{end}}
+</section>
+<section>
+<h2>Site</h2>
+<p><a href="/u/users">Site users</a> · <a href="/u/audit">Audit log</a></p>
+</section>
+{{with .Content.Past}}
+<section>
+<h2>Past issues</h2>
+<ul>
+{{range .}}<li><a href="/u/issues/{{.ID}}">{{.ID}}. {{.Text}}</a></li>{{end}}
+</ul>
+</section>
+{{end}}
+{{end}}

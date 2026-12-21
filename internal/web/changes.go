@@ -63,7 +63,7 @@ type issueChange func(request *http.Request, actor, id string) error
 
 // changeIssue handles a form that changes the issue named in the address. It then
 // returns to the issue, or to the home page if visitors have just given up their
-// own right to see it.
+// own right to manage it.
 func (site *site) changeIssue(change issueChange) http.Handler {
 	return site.forMembers(func(response http.ResponseWriter, request *http.Request, visitor visitor) {
 		id := request.PathValue("id")
@@ -72,7 +72,7 @@ func (site *site) changeIssue(change issueChange) http.Handler {
 			return
 		}
 		destination := auth.HomePath
-		if changed, found := site.Issues.Find(id); found && maySee(visitor.Person, changed) {
+		if changed, found := site.Issues.Find(id); found && visitor.MayAdministerIssue(changed.MembershipOf(visitor.Email)) {
 			destination = issueAddress(id)
 		}
 		http.Redirect(response, request, destination, http.StatusSeeOther)

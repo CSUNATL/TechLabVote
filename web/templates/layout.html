@@ -8,12 +8,12 @@
 </head>
 <body>
 <header>
-<strong>TechLab Vote</strong>
+<strong><a href="{{if .Visitor}}/u/{{else}}/results{{end}}">TechLab Vote</a></strong>
 <span class="version">Version: <a href="{{.Version.SourceURL}}">{{.Version}}</a></span>
-<a href="/results">Public results</a>
+<a href="{{.Menu.ResultsAddress}}">Results</a>
+{{if .Menu.Admin}}<a href="/u/admin">Admin</a>{{end}}
+{{with .Menu.ManageAddress}}<a href="{{.}}">Manage</a>{{end}}
 {{with .Visitor}}
-{{if .SiteUser}}<a href="/u/">Issues</a>{{end}}
-{{if .MayAdministerSite}}<a href="/u/users">Site users</a> <a href="/u/audit">Audit log</a>{{end}}
 <span class="who">{{.Email}}</span>
 <form method="post" action="/u/logout">{{template "token" .}}<button>Log out</button></form>
 {{end}}

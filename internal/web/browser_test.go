@@ -28,7 +28,7 @@ func (browser *browser) asScriptVoter(emailAddress string) scriptVoter {
 	address, err := url.Parse(browser.site.server.URL + auth.HomePath)
 	must(browser.t, err)
 	cookie := browser.http.Jar.Cookies(address)[0]
-	token := tokenPattern.FindStringSubmatch(browser.get(auth.HomePath).body)[1]
+	token := tokenPattern.FindStringSubmatch(browser.get(memberResultsPath).body)[1]
 	return scriptVoter{emailAddress, cookie.Name + "=" + cookie.Value, token}
 }
 
@@ -67,11 +67,11 @@ func TestBrowserCode(t *testing.T) {
 	}
 
 	// No tally may be visible before closing.
-	expectLacks(t, admin.get("/u/issues/1"), "Results", "<td>Yes</td>")
+	expectLacks(t, admin.get("/u/issues/1"), "<h2>Results</h2>", "<td>Yes</td>")
 	admin.mustPost("/u/issues/1/close", nil)
 	expected := []string{"<td>Yes</td><td>1</td>", "<td>No</td><td>1</td>"}
 	expectContains(t, admin.get("/u/issues/1"), expected...)
-	expectContains(t, site.logIn(t, bob).get("/u/issues/1"), expected...)
+	expectContains(t, site.logIn(t, bob).get(memberResultsPath), expected...)
 	expectLacks(t, site.newBrowser(t).get("/results"), "paint")
 	admin.mustPost("/u/issues/1/make-public", nil)
 	expectContains(t, site.newBrowser(t).get("/results"), expected...)

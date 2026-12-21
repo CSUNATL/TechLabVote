@@ -1,0 +1,134 @@
+package web
+
+import (
+	"net/http"
+	"slices"
+
+	"vote.techlab.csun.edu/votingapp/internal/issue"
+)
+
+// Addresses of the pages reached from the menu.
+const (
+	adminPath         = "/u/admin"
+	memberResultsPath = "/u/results"
+	publicResultsPath = "/results"
+)
+
+// currentIssue returns the issue that is not archived, if there is one. There is
+// never more than one, as a new issue can only be created once the last one is
+// archived.
+func (site *site) currentIssue() (issue.Issue, bool) {
+	for _, existing := range site.Issues.All() {
+		if existing.State != issue.StateArchived {
+			return existing, true
+		}
+	}
+	return issue.Issue{}, false
+}
+
+// voteContent is what the voting page shows: the question and the form, and
+// nothing about administering the issue, whoever the voter is.
+type voteContent struct {
+	Issue issue.Issue
+	// Options are in a new random order each time (ISS-16).
+	Options []votingOption
+}
+
+// showHome is where every login ends, so that voters need no further click. A
+// voter on the open issue sees the voting page, also if they are an administrator.
+// Other administrators go to the administration page, and everyone else learns
+// that there is nothing to vote on. It also records the root administrator's
+// first login.
+func (site *site) showHome(response http.ResponseWriter, request *http.Request, visitor visitor) {
+	if err := site.Directory.RecordLogin(visitor.Email); err != nil {
+		// Their rights do not depend on the record, so the page is still shown.
+		site.logger.Error("root administrator's record could not be stored", "reason", err)
+	}
+
+	current, exists := site.currentIssue()
+	if exists && current.State == issue.StateOpen && visitor.MayVote(current.MembershipOf(visitor.Email)) {
+		content := voteContent{Issue: current, Options: shuffled(current.Options)}
+		site.show(response, http.StatusOK, pageVote, pageData{Title: "Vote", Visitor: &visitor, Content: content})
+		return
+	}
+	if visitor.MayAdministerSite() {
+		http.Redirect(response, request, adminPath, http.StatusSeeOther)
+		return
+	}
+	site.show(response, http.StatusOK, pageNothingOpen, pageData{Title: "No voting open", Visitor: &visitor})
+}
+
+// adminContent is what the administration page shows.
+type adminContent struct {
+	// Current is the issue that is not archived; HasCurrent tells whether it exists.
+	Current    issue.Issue
+	HasCurrent bool
+	// Past are the archived issues, newest first.
+	Past []issue.Issue
+}
+
+// showAdmin gives administrators the current issue, or the form for a new one,
+// and the way to the site users, the audit log, and past issues.
+func (site *site) showAdmin(response http.ResponseWriter, _ *http.Request, visitor visitor) {
+	if !visitor.MayAdministerSite() {
+		site.showDenied(response, visitor)
+		return
+	}
+	var content adminContent
+	for _, existing := range site.Issues.All() {
+		if existing.State == issue.StateArchived {
+			content.Past = append(content.Past, existing)
+		} else {
+			content.Current, content.HasCurrent = existing, true
+		}
+	}
+	slices.Reverse(content.Past)
+	site.show(response, http.StatusOK, pageAdmin, pageData{Title: "Administration", Visitor: &visitor, Content: content})
+}
+
+// showMemberResults shows the results a logged-in person may see: public ones,
+// and private ones of issues they vote on or administer (RES-3), newest first.
+func (site *site) showMemberResults(response http.ResponseWriter, _ *http.Request, visitor visitor) {
+	results := site.finishedResults(func(finished issue.Issue) (visible, private bool) {
+		if finished.ResultsPublic {
+			return true, false
+		}
+		return visitor.MayViewPrivateResults(finished.MembershipOf(visitor.Email)), true
+	})
+	site.show(response, http.StatusOK, pageResults, pageData{Title: "Results", Visitor: &visitor, Content: results})
+}
+
+// showPublicResults shows issues whose results are public to anyone, without a
+// login, newest first (RES-5). An issue disappears from it while reopened.
+func (site *site) showPublicResults(response http.ResponseWriter, _ *http.Request) {
+	results := site.finishedResults(func(finished issue.Issue) (visible, private bool) {
+		return finished.ResultsPublic, false
+	})
+	site.show(response, http.StatusOK, pageResults, pageData{Title: "Public results", Content: results})
+}
+
+// shownResult is what a results page may know about an issue. It is a separate
+// type, so that voter and manager lists cannot reach the page by mistake.
+type shownResult struct {
+	ID      string
+	Text    string
+	Options []countedOption
+	// Private marks results that not everyone may see.
+	Private bool
+}
+
+// finishedResults returns the results of closed and archived issues that the
+// given rule makes visible, newest first.
+func (site *site) finishedResults(rule func(finished issue.Issue) (visible, private bool)) []shownResult {
+	var results []shownResult
+	for _, existing := range site.Issues.All() {
+		if existing.State != issue.StateClosed && existing.State != issue.StateArchived {
+			continue
+		}
+		if visible, private := rule(existing); visible {
+			results = append(results, shownResult{existing.ID, existing.Text, countedOptions(existing), private})
+		}
+	}
+	slices.Reverse(results)
+	return results
+}

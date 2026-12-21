@@ -10,51 +10,6 @@ import (
 	"vote.techlab.csun.edu/votingapp/internal/roles"
 )
 
-// maySee reports whether a person may see an issue at all. Voters do not see
-// drafts, whose wording is not settled.
-func maySee(person roles.Person, shown issue.Issue) bool {
-	membership := shown.MembershipOf(person.Email)
-	if person.MayAdministerIssue(membership) {
-		return true
-	}
-	return person.MayVote(membership) && shown.State != issue.StateDraft
-}
-
-// issueSummary is one line of the home page.
-type issueSummary struct {
-	Issue      issue.Issue
-	Membership roles.Membership
-}
-
-// homeContent is what the home page shows.
-type homeContent struct {
-	// Issues are those the visitor may see, newest first.
-	Issues []issueSummary
-	// MayCreate tells whether to offer the form for a new issue.
-	MayCreate bool
-}
-
-// showHome lists the visitor's issues. It is where a login ends, so it also
-// records the root administrator's first login.
-func (site *site) showHome(response http.ResponseWriter, _ *http.Request, visitor visitor) {
-	if err := site.Directory.RecordLogin(visitor.Email); err != nil {
-		// Their rights do not depend on the record, so the page is still shown.
-		site.logger.Error("root administrator's record could not be stored", "reason", err)
-	}
-
-	content := homeContent{MayCreate: visitor.MayAdministerSite()}
-	for _, existing := range site.Issues.All() {
-		if existing.State != issue.StateArchived {
-			content.MayCreate = false
-		}
-		if maySee(visitor.Person, existing) {
-			content.Issues = append(content.Issues, issueSummary{existing, existing.MembershipOf(visitor.Email)})
-		}
-	}
-	slices.Reverse(content.Issues)
-	site.show(response, http.StatusOK, pageHome, pageData{Title: "Issues", Visitor: &visitor, Content: content})
-}
-
 // usersContent is what the site user page shows.
 type usersContent struct {
 	Users             []roles.User
@@ -74,38 +29,27 @@ func (site *site) showUsers(response http.ResponseWriter, _ *http.Request, visit
 // issueContent is what an issue's page shows.
 type issueContent struct {
 	Issue issue.Issue
-	// VotingOptions are the options in random order, if the visitor may vote now, and
-	// empty otherwise.
-	VotingOptions []votingOption
 	// Results are the counted votes, and empty while there are none to show.
 	Results []countedOption
-	// MayAdminister tells whether to show the lists and controls. Voters must not
-	// see who the other voters are.
-	MayAdminister bool
-	SiteURL       string
+	SiteURL string
 }
 
-// showIssue shows one issue to those concerned. The answer for an issue that does
-// not exist is the same as for one the visitor may not see.
+// showIssue shows the page for managing one issue, to its managers and to
+// administrators. Voters vote on the home page, and must not see who the other
+// voters are. The answer for an issue that does not exist is the same as for one
+// the visitor may not see.
 func (site *site) showIssue(response http.ResponseWriter, request *http.Request, visitor visitor) {
 	shown, found := site.Issues.Find(request.PathValue("id"))
-	if !found || !maySee(visitor.Person, shown) {
+	if !found || !visitor.MayAdministerIssue(shown.MembershipOf(visitor.Email)) {
 		site.showDenied(response, visitor)
 		return
 	}
-	membership := shown.MembershipOf(visitor.Email)
 	content := issueContent{
-		Issue:         shown,
-		MayAdminister: visitor.MayAdministerIssue(membership),
-		SiteURL:       "https://" + site.PublicHostname + "/",
+		Issue:   shown,
+		Results: countedOptions(shown),
+		SiteURL: "https://" + site.PublicHostname + "/",
 	}
-	if visitor.MayVote(membership) && shown.State == issue.StateOpen {
-		content.VotingOptions = shuffled(shown.Options)
-	}
-	if visitor.MayViewPrivateResults(membership) {
-		content.Results = countedOptions(shown)
-	}
-	site.show(response, http.StatusOK, pageIssue, pageData{Title: "Issue " + shown.ID, Visitor: &visitor, Content: content})
+	site.show(response, http.StatusOK, pageIssue, pageData{Title: "Manage issue " + shown.ID, Visitor: &visitor, Content: content})
 }
 
 // votingOption is one choice on the voting form.
@@ -146,28 +90,6 @@ func shuffled(options []string) []votingOption {
 		reordered[first], reordered[second] = reordered[second], reordered[first]
 	})
 	return reordered
-}
-
-// publicResult is what the public may know about an issue. It is a separate type,
-// so that voter and manager lists cannot reach the public page by mistake.
-type publicResult struct {
-	ID      string
-	Text    string
-	Options []countedOption
-}
-
-// showPublicResults shows issues whose results are public to anyone, without a
-// login, newest first (RES-5). An issue disappears from it while reopened.
-func (site *site) showPublicResults(response http.ResponseWriter, _ *http.Request) {
-	var results []publicResult
-	for _, existing := range site.Issues.All() {
-		finished := existing.State == issue.StateClosed || existing.State == issue.StateArchived
-		if existing.ResultsPublic && finished {
-			results = append(results, publicResult{existing.ID, existing.Text, countedOptions(existing)})
-		}
-	}
-	slices.Reverse(results)
-	site.show(response, http.StatusOK, pageResults, pageData{Title: "Public results", Content: results})
 }
 
 // showSiteAudit shows the whole audit log to administrators (AUD-3).

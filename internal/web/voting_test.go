@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"vote.techlab.csun.edu/votingapp/internal/auth"
 	"vote.techlab.csun.edu/votingapp/internal/blind"
 )
 
@@ -32,7 +31,7 @@ func (site *testSite) fetchSigningKey(t *testing.T) *rsa.PublicKey {
 // askCredential requests a credential for issue 1 as the voting page will.
 func (browser *browser) askCredential(blindedKey []byte) (status int, blindSignature []byte) {
 	browser.t.Helper()
-	token := tokenPattern.FindStringSubmatch(browser.get(auth.HomePath).body)[1]
+	token := tokenPattern.FindStringSubmatch(browser.get(memberResultsPath).body)[1]
 	body, err := json.Marshal(credentialRequest{blindedKey})
 	must(browser.t, err)
 	request, err := http.NewRequest(http.MethodPost, browser.site.server.URL+"/u/issues/1/credential", bytes.NewReader(body))

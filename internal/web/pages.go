@@ -13,13 +13,15 @@ import (
 
 // Names of the page templates, without the ".html" ending.
 const (
-	pageLoggedOut = "loggedout"
-	pageResults   = "results"
-	pageMessage   = "message"
-	pageHome      = "home"
-	pageUsers     = "users"
-	pageIssue     = "issue"
-	pageAudit     = "audit"
+	pageLoggedOut   = "loggedout"
+	pageResults     = "results"
+	pageMessage     = "message"
+	pageVote        = "vote"
+	pageNothingOpen = "nothingopen"
+	pageAdmin       = "admin"
+	pageUsers       = "users"
+	pageIssue       = "issue"
+	pageAudit       = "audit"
 )
 
 // visitor is the logged-in person as pages and handlers see them.
@@ -36,6 +38,8 @@ type pageData struct {
 	Version version.Version
 	// Visitor is nil on pages shown without logging in.
 	Visitor *visitor
+	// Menu holds the links that depend on the visitor. It is filled in by show.
+	Menu menu
 	// Content depends on the page.
 	Content any
 }
@@ -47,7 +51,7 @@ type pageSet map[string]*template.Template
 // template stops the program at startup.
 func loadPages(files fs.FS) (pageSet, error) {
 	pages := make(pageSet)
-	for _, name := range []string{pageLoggedOut, pageResults, pageMessage, pageHome, pageUsers, pageIssue, pageAudit} {
+	for _, name := range []string{pageLoggedOut, pageResults, pageMessage, pageVote, pageNothingOpen, pageAdmin, pageUsers, pageIssue, pageAudit} {
 		page, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("load page %s: %w", name, err)
@@ -57,10 +61,34 @@ func loadPages(files fs.FS) (pageSet, error) {
 	return pages, nil
 }
 
+// menu holds the links of the page header that depend on who is visiting.
+type menu struct {
+	// ResultsAddress leads to the results the visitor may see.
+	ResultsAddress string
+	// Admin tells whether to link to the administration page.
+	Admin bool
+	// ManageAddress leads to the current issue's page for its managers, and is
+	// empty for everyone else.
+	ManageAddress string
+}
+
+// menuFor returns the header links for a visitor, or for the public if nil.
+func (site *site) menuFor(visitor *visitor) menu {
+	if visitor == nil {
+		return menu{ResultsAddress: publicResultsPath}
+	}
+	links := menu{ResultsAddress: memberResultsPath, Admin: visitor.MayAdministerSite()}
+	if current, exists := site.currentIssue(); exists && visitor.SiteUser && current.MembershipOf(visitor.Email).Manager {
+		links.ManageAddress = issueAddress(current.ID)
+	}
+	return links
+}
+
 // show sends a page. It is completed in memory first, so that a failure cannot
 // leave the browser with half a page.
 func (site *site) show(response http.ResponseWriter, status int, name string, data pageData) {
 	data.Version = version.Current()
+	data.Menu = site.menuFor(data.Visitor)
 	var page bytes.Buffer
 	if err := site.pages[name].ExecuteTemplate(&page, "layout.html", data); err != nil {
 		site.logger.Error("page could not be rendered", "page", name, "reason", err)
