@@ -11,6 +11,10 @@ const restoreForm = document.getElementById("restore-form");
 const forgetButton = document.getElementById("forget-ballot");
 const buttons = panel.querySelectorAll("button");
 
+// howToChange tells voters where a vote can be changed, since only the ballot key
+// can change it.
+const howToChange = "You can change it until voting closes from this browser or if you restore the ballot key file.";
+
 // showBallot brings the page in line with the ballot stored in this browser.
 async function showBallot() {
   const ballot = await findBallot(issue, voter);
@@ -19,7 +23,7 @@ async function showBallot() {
   forgetButton.hidden = !hasBallot;
   restoreForm.hidden = hasBallot;
   if (!hasBallot) {
-    return "Choose an option and submit your vote. You can change it until voting closes.";
+    return `Choose an option and submit your vote. ${howToChange}`;
   }
   if (ballot.option === null) {
     return "Your ballot key is in this browser. Choose an option to cast or change your vote.";
@@ -27,7 +31,7 @@ async function showBallot() {
   const chosen = voteForm.querySelector(`input[value="${ballot.option}"]`);
   chosen.checked = true;
   const text = chosen.closest("label").textContent.trim();
-  return `This browser last voted for: ${text}. You can change your vote until voting closes.`;
+  return `This browser last voted for: ${text}. ${howToChange}`;
 }
 
 // perform runs an action with the buttons disabled and reports how it went.

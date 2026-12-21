@@ -542,6 +542,6 @@ func TestVotersSeeOptionsInRandomOrder(t *testing.T) {
 	admin := site.logIn(t, root)
 	site.createIssue(t, admin)
 	admin.mustPost("/u/issues/1/open", nil)
-	expectContains(t, site.logIn(t, bob).get("/u/"), "random order", `value="1" required> Yes`, `value="2" required> No`)
+	expectContains(t, site.logIn(t, bob).get("/u/"), "Submit vote", `value="1" required> Yes`, `value="2" required> No`)
 	expectContains(t, admin.get("/u/issues/1"), "<ol><li>Yes</li><li>No</li></ol>")
 }

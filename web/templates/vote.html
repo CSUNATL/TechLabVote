@@ -4,8 +4,7 @@
 <section id="voting" hidden data-issue="{{.Content.Issue.ID}}" data-voter="{{.Visitor.Email}}" data-token="{{.Visitor.AntiForgeryToken}}">
 <p id="voting-status" role="status"></p>
 <form id="vote-form">
-<fieldset>
-<legend>Choose one option. They are listed in a random order.</legend>
+<fieldset aria-label="Options">
 {{range .Content.Options}}
 <label class="inline"><input type="radio" name="option" value="{{.Position}}" required> {{.Text}}</label>
 {{end}}
