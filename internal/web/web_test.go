@@ -34,6 +34,8 @@ const (
 	alice    = "alice@example.edu"
 	bob      = "bob@example.edu"
 	stranger = "stranger@example.edu"
+	// otherAdmin exists only on sites whose root is not an administrator.
+	otherAdmin = "admin@example.edu"
 )
 
 // testSigningKey returns one small key for all issues, as generating keys is slow.
@@ -64,6 +66,13 @@ func must(t *testing.T, err error) {
 // newTestSite starts a site whose users are root, alice, and bob.
 func newTestSite(t *testing.T) *testSite {
 	t.Helper()
+	return newTestSiteWithRoot(t, roles.RootRoleAdmin)
+}
+
+// newTestSiteWithRoot starts the same site with the given rights for root. Unless
+// root is an administrator, otherAdmin is one.
+func newTestSiteWithRoot(t *testing.T, rootRole roles.RootRole) *testSite {
+	t.Helper()
 	site := &testSite{keycloak: keycloaktest.Start(t), log: &bytes.Buffer{}}
 	logger := slog.New(slog.NewTextHandler(site.log, nil))
 
@@ -77,13 +86,12 @@ func newTestSite(t *testing.T) *testSite {
 	must(t, err)
 	var issues *issue.Registry
 	activeMembership := func(emailAddress string) roles.Membership { return issues.ActiveMembership(emailAddress) }
-	directory, err := roles.OpenDirectory(dataStore, auditLog, root, activeMembership)
+	addTestUsers(t, dataStore, auditLog, rootRole)
+	directory, err := roles.OpenDirectory(dataStore, auditLog, root, rootRole, activeMembership)
 	must(t, err)
 	credentials := credential.NewIssuer(dataStore, testSigningKey)
 	ballots := ballot.NewBox(dataStore)
 	issues, err = issue.OpenRegistry(dataStore, auditLog, directory, voting.Data{Credentials: credentials, Ballots: ballots})
-	must(t, err)
-	_, err = directory.AddUsers(root, []string{alice, bob})
 	must(t, err)
 
 	// The site needs its own address, which is known once the server has started.
@@ -101,6 +109,22 @@ func newTestSite(t *testing.T) *testSite {
 	handler, err = New(site.parts)
 	must(t, err)
 	return site
+}
+
+// addTestUsers stores the site users before the site starts, as root may lack the
+// right to add them afterwards.
+func addTestUsers(t *testing.T, dataStore *store.Store, auditLog *audit.Log, rootRole roles.RootRole) {
+	t.Helper()
+	noMembership := func(string) roles.Membership { return roles.Membership{} }
+	directory, err := roles.OpenDirectory(dataStore, auditLog, root, roles.RootRoleAdmin, noMembership)
+	must(t, err)
+	_, err = directory.AddUsers(root, []string{alice, bob})
+	must(t, err)
+	if rootRole != roles.RootRoleAdmin {
+		_, err = directory.AddUsers(root, []string{otherAdmin})
+		must(t, err)
+		must(t, directory.PromoteAdministrator(root, otherAdmin))
+	}
 }
 
 // loginSettings goes through config.Load, the only way to create a Secret.
@@ -434,6 +458,47 @@ func TestLoginLeadsToVoting(t *testing.T) {
 	adminVoter := site.logIn(t, "carol@example.edu").get("/u/")
 	expectContains(t, adminVoter, "Submit vote", ">Admin<")
 	expectLacks(t, adminVoter, "Close voting", bob)
+}
+
+// TestRootSeesTheSiteInTheConfiguredRole checks what a limited root administrator
+// sees on an issue that lists them as both voter and manager.
+func TestRootSeesTheSiteInTheConfiguredRole(t *testing.T) {
+	for _, role := range []roles.RootRole{roles.RootRoleManager, roles.RootRoleUser} {
+		site := newTestSiteWithRoot(t, role)
+		admin := site.logIn(t, otherAdmin)
+		site.createIssue(t, admin)
+		admin.mustPost("/u/issues/1/managers/promote", url.Values{"email": {root}})
+		admin.mustPost("/u/issues/1/voters/add", url.Values{"emails": {root}})
+		admin.mustPost("/u/issues/1/open", nil)
+
+		person := site.logIn(t, root)
+		home := person.get("/u/")
+		expectContains(t, home, "Submit vote")
+		expectLacks(t, home, ">Admin<")
+		for _, path := range []string{adminPath, "/u/users", "/u/audit"} {
+			if status := person.get(path).status; status != http.StatusForbidden {
+				t.Errorf("%s: %s: status %d", role, path, status)
+			}
+		}
+		if refused := person.post("/u/issues", url.Values{"text": {"Mine?"}}); refused.status != http.StatusForbidden {
+			t.Errorf("%s: creating an issue: status %d", role, refused.status)
+		}
+
+		managed := person.get("/u/issues/1")
+		closed := person.post("/u/issues/1/close", nil)
+		if role == roles.RootRoleManager {
+			expectContains(t, home, ">Manage<")
+			expectContains(t, managed, "Close voting")
+			if closed.status != http.StatusSeeOther {
+				t.Errorf("closing as a manager: status %d", closed.status)
+			}
+		} else {
+			expectLacks(t, home, ">Manage<")
+			if managed.status != http.StatusForbidden || closed.status != http.StatusForbidden {
+				t.Errorf("as a user: managing %d, closing %d", managed.status, closed.status)
+			}
+		}
+	}
 }
 
 func TestVoterCannotManage(t *testing.T) {

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"vote.techlab.csun.edu/votingapp/internal/roles"
 )
 
 const (
@@ -108,6 +110,16 @@ func parseEncryptionKey(rawValue string) (string, error) {
 			encryptionKeyLength, encryptionKeyLength)
 	}
 	return string(key), nil
+}
+
+// parseRootRole accepts the name of a roles.RootRole.
+func parseRootRole(rawValue string) (string, error) {
+	switch roles.RootRole(rawValue) {
+	case roles.RootRoleAdmin, roles.RootRoleManager, roles.RootRoleUser:
+		return rawValue, nil
+	default:
+		return "", fmt.Errorf("must be %q, %q, or %q", roles.RootRoleAdmin, roles.RootRoleManager, roles.RootRoleUser)
+	}
 }
 
 // parseTLSMode accepts the name of a supported TLSMode.

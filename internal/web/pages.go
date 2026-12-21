@@ -81,7 +81,7 @@ func (site *site) menuFor(visitor *visitor) menu {
 		return menu{ResultsAddress: publicResultsPath}
 	}
 	links := menu{ResultsAddress: memberResultsPath, Admin: visitor.MayAdministerSite()}
-	if current, exists := site.currentIssue(); exists && visitor.SiteUser && current.MembershipOf(visitor.Email).Manager {
+	if current, exists := site.currentIssue(); exists && visitor.Manages(current.MembershipOf(visitor.Email)) {
 		links.ManageAddress = issueAddress(current.ID)
 	}
 	return links

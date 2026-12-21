@@ -152,7 +152,7 @@ Safari deletes what a site has stored after seven days of browser use without a 
 - Every state-changing authenticated request carries a per-session anti-forgery token.
 - Logout ends this application's session, then the login at Keycloak (AUTH-8). `https://vote.techlab.csun.edu/` must be registered on the client as a valid post-logout redirect URI. Keycloak returns there with `state=logged-out`, which leads to a logged-out page instead of straight back to the login. Whether campus login also ends depends on the realm's `csun` identity provider settings. If the session here has already expired, logging out still leads to Keycloak, without the ID token; Keycloak then asks the person to confirm.
 - A login at Keycloak older than 30 minutes is not accepted (AUTH-10): the login request carries `max_age`, and the token's `auth_time` is checked, since the request passes through the browser. Keycloak then sends the person to campus login (`csun`, an OIDC provider), which may still answer without asking for a password. To prevent that, the provider's setting "Pass max_age" must be on in the realm.
-- The root admin is recognised by comparing the session email with `ROOT_ADMIN_EMAIL` on every authorisation check, so no data-file edit can demote them.
+- The root admin is recognised by comparing the session email with `ROOT_ADMIN_EMAIL` on every authorisation check, so no data-file edit can demote them. `ROOT_ADMIN_EMAIL_ROLE` can limit them (ROLE-10). It is applied in the same check, so it governs what the server allows and not only what pages show. The log warns at every start while it is limited.
 
 ---
 
@@ -241,6 +241,7 @@ data/
 | `OIDC_CLIENT_ID` | Keycloak client identifier |
 | `OIDC_CLIENT_SECRET` | Keycloak client secret |
 | `ROOT_ADMIN_EMAIL` | Initial administrator; cannot be demoted |
+| `ROOT_ADMIN_EMAIL_ROLE` | Optional. `admin` (default), `manager`, or `user`: the rights the root administrator has until the next restart (ROLE-10) |
 | `DATA_DIR` | Path of the data directory |
 | `DATA_ENCRYPTION_KEY` | 32 random bytes, base64 |
 | `BACKUP_DIR` | Optional. Where nightly backups are written; `/var/backups/votingapp` if absent |

@@ -14,6 +14,7 @@ import (
 	"slices"
 
 	"vote.techlab.csun.edu/votingapp/internal/email"
+	"vote.techlab.csun.edu/votingapp/internal/roles"
 )
 
 // Names of the settings accepted in the .env file.
@@ -23,6 +24,7 @@ const (
 	settingOIDCClientID      = "OIDC_CLIENT_ID"
 	settingOIDCClientSecret  = "OIDC_CLIENT_SECRET"
 	settingRootAdminEmail    = "ROOT_ADMIN_EMAIL"
+	settingRootAdminRole     = "ROOT_ADMIN_EMAIL_ROLE"
 	settingDataDir           = "DATA_DIR"
 	settingDataEncryptionKey = "DATA_ENCRYPTION_KEY"
 	settingBackupDir         = "BACKUP_DIR"
@@ -45,6 +47,7 @@ var knownSettings = []string{
 	settingOIDCClientID,
 	settingOIDCClientSecret,
 	settingRootAdminEmail,
+	settingRootAdminRole,
 	settingDataDir,
 	settingDataEncryptionKey,
 	settingBackupDir,
@@ -72,6 +75,8 @@ type Config struct {
 	OIDC           OIDCConfig
 	// RootAdminEmail is lower-cased. This person is always an administrator.
 	RootAdminEmail string
+	// RootAdminRole limits what the root administrator may see and do.
+	RootAdminRole roles.RootRole
 	// DataDir is an absolute path. Its existence is not checked here.
 	DataDir string
 	// DataEncryptionKey reveals exactly 32 raw bytes, already base64-decoded.
@@ -132,6 +137,7 @@ func buildConfig(settings map[string]string) (Config, error) {
 		PublicHostname:    reader.required(settingPublicHostname, parseHostname),
 		OIDC:              buildOIDCConfig(reader),
 		RootAdminEmail:    reader.required(settingRootAdminEmail, email.Normalize),
+		RootAdminRole:     roles.RootRole(cmp.Or(reader.optional(settingRootAdminRole, parseRootRole), string(roles.RootRoleAdmin))),
 		DataDir:           reader.required(settingDataDir, parseAbsolutePath),
 		DataEncryptionKey: Secret{reader.required(settingDataEncryptionKey, parseEncryptionKey)},
 		BackupDir:         cmp.Or(reader.optional(settingBackupDir, parseAbsolutePath), defaultBackupDir),

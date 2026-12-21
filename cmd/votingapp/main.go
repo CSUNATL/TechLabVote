@@ -55,6 +55,10 @@ func run(environmentFile string, logger *slog.Logger) error {
 	}
 	defer dataStore.Close()
 
+	if settings.RootAdminRole != roles.RootRoleAdmin {
+		// Easily forgotten, and then puzzling.
+		logger.Warn("the root administrator has limited rights", "role", settings.RootAdminRole)
+	}
 	handler, err := assemble(settings, dataStore, logger)
 	if err != nil {
 		return err
@@ -83,7 +87,7 @@ func assemble(settings config.Config, dataStore *store.Store, logger *slog.Logge
 	// variable, which is set below before anything can call the function.
 	var issues *issue.Registry
 	activeMembership := func(emailAddress string) roles.Membership { return issues.ActiveMembership(emailAddress) }
-	directory, err := roles.OpenDirectory(dataStore, auditLog, settings.RootAdminEmail, activeMembership)
+	directory, err := roles.OpenDirectory(dataStore, auditLog, settings.RootAdminEmail, settings.RootAdminRole, activeMembership)
 	if err != nil {
 		return nil, err
 	}

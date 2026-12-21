@@ -1,5 +1,21 @@
 package roles
 
+// RootRole selects the rights of the root administrator. The operator sets it in the
+// configuration, so that the root administrator can use the site exactly as people
+// with fewer rights do (ROLE-10).
+type RootRole string
+
+const (
+	// RootRoleAdmin gives the root administrator their normal rights.
+	RootRoleAdmin RootRole = "admin"
+	// RootRoleManager takes away the rights over the site and makes them a manager of
+	// every issue, whether or not they are on its list.
+	RootRoleManager RootRole = "manager"
+	// RootRoleUser leaves only the rights of a site user, even on issues whose
+	// manager list names them.
+	RootRoleUser RootRole = "user"
+)
+
 // Person is what the site user list says about someone who has logged in.
 type Person struct {
 	Email string
@@ -7,6 +23,8 @@ type Person struct {
 	// person has no rights at all, whatever an issue's lists say (ROLE-1).
 	SiteUser      bool
 	Administrator bool
+	// RootRole is set only for the root administrator.
+	RootRole RootRole
 }
 
 // Membership is what one issue's own lists say about a person.
@@ -25,10 +43,23 @@ func (person Person) MayAdministerSite() bool {
 	return person.SiteUser && person.Administrator
 }
 
+// Manages reports whether the person is a manager of an issue, given what its lists
+// say about them.
+func (person Person) Manages(membership Membership) bool {
+	switch person.RootRole {
+	case RootRoleManager:
+		return true
+	case RootRoleUser:
+		return false
+	default:
+		return person.SiteUser && membership.Manager
+	}
+}
+
 // MayAdministerIssue covers everything done to one issue except voting: its text,
 // voters, managers, state, and public flag, and reading its audit entries.
 func (person Person) MayAdministerIssue(membership Membership) bool {
-	return person.MayAdministerSite() || (person.SiteUser && membership.Manager)
+	return person.MayAdministerSite() || person.Manages(membership)
 }
 
 // MayVote is true only for listed voters. Administrators and managers have no

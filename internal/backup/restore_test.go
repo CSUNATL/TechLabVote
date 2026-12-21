@@ -41,7 +41,7 @@ func startApplication(t *testing.T, dataDirectory string) application {
 	must(t, err)
 	var issues *issue.Registry
 	activeMembership := func(emailAddress string) roles.Membership { return issues.ActiveMembership(emailAddress) }
-	directory, err := roles.OpenDirectory(dataStore, log, root, activeMembership)
+	directory, err := roles.OpenDirectory(dataStore, log, root, roles.RootRoleAdmin, activeMembership)
 	must(t, err)
 	smallKey := func() (*rsa.PrivateKey, error) { return rsa.GenerateKey(rand.Reader, 2048) }
 	credentials := credential.NewIssuer(dataStore, smallKey)

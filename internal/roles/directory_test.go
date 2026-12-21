@@ -51,7 +51,7 @@ func (site *testSite) open(t *testing.T) {
 		t.Fatal(err)
 	}
 	activeMembership := func(emailAddress string) Membership { return site.active[emailAddress] }
-	if site.Directory, err = OpenDirectory(site.store, site.log, root, activeMembership); err != nil {
+	if site.Directory, err = OpenDirectory(site.store, site.log, root, RootRoleAdmin, activeMembership); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -173,6 +173,36 @@ func TestAdministratorsMayDemoteThemselves(t *testing.T) {
 	expectError(t, "change after demotion", err, ErrNotAdministrator)
 	if !site.Identify(alice).SiteUser {
 		t.Error("demotion also removed the person from the list")
+	}
+}
+
+// TestRootRoleLimitsOnlyRoot checks that a limited root administrator loses every
+// right over the site, even with an administrator's record from an earlier login,
+// and that other administrators can neither lose rights by it nor promote them.
+func TestRootRoleLimitsOnlyRoot(t *testing.T) {
+	site := newTestSite(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(site.RecordLogin(root))
+	site.mustAdd(t, alice)
+	site.mustPromote(t, alice)
+	for _, role := range []RootRole{RootRoleManager, RootRoleUser} {
+		limited, err := OpenDirectory(site.store, site.log, root, role, func(string) Membership { return Membership{} })
+		must(err)
+		if person := limited.Identify(root); person.MayAdministerSite() || !person.SiteUser {
+			t.Errorf("%s: root is %+v", role, person)
+		}
+		_, err = limited.AddUsers(root, []string{bob})
+		expectError(t, string(role)+" adds a user", err, ErrNotAdministrator)
+		expectError(t, string(role)+" promotes themselves", limited.PromoteAdministrator(root, root), ErrNotAdministrator)
+		expectError(t, "promote root", limited.PromoteAdministrator(alice, root), ErrAlreadyAdministrator)
+		if !limited.Identify(alice).MayAdministerSite() {
+			t.Errorf("%s: another administrator lost their rights", role)
+		}
 	}
 }
 

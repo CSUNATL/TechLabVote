@@ -98,7 +98,7 @@ func (site *testSite) open(t *testing.T) {
 		t.Fatal(err)
 	}
 	activeMembership := func(emailAddress string) roles.Membership { return site.ActiveMembership(emailAddress) }
-	if site.directory, err = roles.OpenDirectory(site.store, site.log, root, activeMembership); err != nil {
+	if site.directory, err = roles.OpenDirectory(site.store, site.log, root, roles.RootRoleAdmin, activeMembership); err != nil {
 		t.Fatal(err)
 	}
 	if site.Registry, err = OpenRegistry(site.store, site.log, site.directory, site.voting); err != nil {

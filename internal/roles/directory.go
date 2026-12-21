@@ -57,6 +57,7 @@ type Directory struct {
 	store            *store.Store
 	auditLog         *audit.Log
 	rootAdmin        string
+	rootRole         RootRole
 	activeMembership ActiveMembershipCheck
 
 	mutex sync.RWMutex
@@ -65,8 +66,9 @@ type Directory struct {
 	administrators map[string]bool
 }
 
-// OpenDirectory loads the site user list, which is empty on first use.
-func OpenDirectory(dataStore *store.Store, auditLog *audit.Log, rootAdminEmail string, activeMembership ActiveMembershipCheck) (*Directory, error) {
+// OpenDirectory loads the site user list, which is empty on first use. The root
+// administrator gets the rights of rootRole.
+func OpenDirectory(dataStore *store.Store, auditLog *audit.Log, rootAdminEmail string, rootRole RootRole, activeMembership ActiveMembershipCheck) (*Directory, error) {
 	var stored userList
 	if err := dataStore.ReadJSON(usersName, &stored); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, fmt.Errorf("load site users: %w", err)
@@ -80,6 +82,7 @@ func OpenDirectory(dataStore *store.Store, auditLog *audit.Log, rootAdminEmail s
 		store:            dataStore,
 		auditLog:         auditLog,
 		rootAdmin:        rootAdminEmail,
+		rootRole:         rootRole,
 		activeMembership: activeMembership,
 		administrators:   administrators,
 	}, nil
@@ -110,7 +113,9 @@ func (directory *Directory) WhileUnchanged(action func(identify Identifier) erro
 // identify is Identify for callers that already hold the mutex.
 func (directory *Directory) identify(emailAddress string) Person {
 	if emailAddress == directory.rootAdmin {
-		return Person{Email: emailAddress, SiteUser: true, Administrator: true}
+		return Person{
+			Email: emailAddress, SiteUser: true, Administrator: directory.rootRole == RootRoleAdmin, RootRole: directory.rootRole,
+		}
 	}
 	administrator, listed := directory.administrators[emailAddress]
 	return Person{Email: emailAddress, SiteUser: listed, Administrator: administrator}
@@ -208,7 +213,7 @@ func (directory *Directory) PromoteAdministrator(actor, emailAddress string) err
 	if err := directory.checkChange(actor, emailAddress); err != nil {
 		return err
 	}
-	if directory.identify(emailAddress).Administrator {
+	if emailAddress == directory.rootAdmin || directory.identify(emailAddress).Administrator {
 		return fmt.Errorf("%s: %w", emailAddress, ErrAlreadyAdministrator)
 	}
 	return directory.setAdministrator(actor, emailAddress, true, audit.ActionPromoteAdmin)

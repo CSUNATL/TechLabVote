@@ -35,7 +35,8 @@ All roles are subsets of the site user list.
 | ROLE-1 [D] | **Site user**: an email on the site user list. Only site users can hold any other role. |
 | ROLE-2 [D] | **Administrator**: site-wide rights. There may be several. |
 | ROLE-3 [D] | Administrators can promote site users to administrator and demote administrators, including themselves. |
-| ROLE-4 [D] | The root admin named in `.env` can never be demoted, by anyone, including themselves. |
+| ROLE-4 [D] | The root admin named in `.env` can never be demoted within the application, by anyone, including themselves. ROLE-10 is the only limit on them. |
+| ROLE-10 [D] | `ROOT_ADMIN_EMAIL_ROLE` in `.env` limits what the root admin sees and may do, so that they can use the site exactly as others do: `admin` (normal), `manager` (as a manager of every issue, without rights over the site), or `user` (as a site user who is neither, even where a manager list names them). They vote only where listed in every case. It takes effect at the next start and concerns nobody else. Decided by the owner on 2026-12-21. |
 | ROLE-5 [D] | **Manager**: assigned per issue. Has administrator rights for that issue only. |
 | ROLE-6 [D] | A manager of an issue can promote any site user to manager of that issue and demote any manager of that issue. |
 | ROLE-7 [D] | **Voter**: assigned per issue. Anyone on an issue's voter list is a voter for that issue. |

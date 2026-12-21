@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"vote.techlab.csun.edu/votingapp/internal/roles"
 )
 
 const testClientSecret = "test-client-secret"
@@ -75,6 +77,7 @@ func TestLoadReturnsNormalisedConfiguration(t *testing.T) {
 			ClientSecret: Secret{testClientSecret},
 		},
 		RootAdminEmail:    "root.admin@example.edu",
+		RootAdminRole:     roles.RootRoleAdmin,
 		DataDir:           "/var/lib/votingapp",
 		DataEncryptionKey: Secret{testKeyBytes},
 		BackupDir:         defaultBackupDir,
@@ -120,6 +123,18 @@ func TestBuildConfigFilesMode(t *testing.T) {
 	}
 	if config.TLS != expected {
 		t.Errorf("TLS = %+v, expected %+v", config.TLS, expected)
+	}
+}
+
+func TestBuildConfigKeepsRootAdminRole(t *testing.T) {
+	for _, role := range []roles.RootRole{roles.RootRoleAdmin, roles.RootRoleManager, roles.RootRoleUser} {
+		config, err := buildConfig(settingsWith(map[string]string{settingRootAdminRole: string(role)}))
+		if err != nil || config.RootAdminRole != role {
+			t.Errorf("%s: role %q, error %v", role, config.RootAdminRole, err)
+		}
+	}
+	if _, err := buildConfig(settingsWith(map[string]string{settingRootAdminRole: "voter"})); err == nil {
+		t.Error("an unknown role was accepted")
 	}
 }
 
