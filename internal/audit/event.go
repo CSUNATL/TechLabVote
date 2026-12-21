@@ -31,6 +31,7 @@ const (
 	ActionReopenIssue         Action = "issue.reopen"
 	ActionRevealResults       Action = "results.reveal"
 	ActionArchiveIssue        Action = "issue.archive"
+	ActionVoidIssue           Action = "issue.void"
 	ActionDeleteIssue         Action = "issue.delete"
 	ActionMakeResultsPublic   Action = "results.make-public"
 	ActionMakeResultsPrivate  Action = "results.make-private"
@@ -55,6 +56,7 @@ var actionConcernsIssue = map[Action]bool{
 	ActionReopenIssue:         true,
 	ActionRevealResults:       true,
 	ActionArchiveIssue:        true,
+	ActionVoidIssue:           true,
 	ActionDeleteIssue:         true,
 	ActionMakeResultsPublic:   true,
 	ActionMakeResultsPrivate:  true,
@@ -64,9 +66,12 @@ var actionConcernsIssue = map[Action]bool{
 	ActionDemoteIssueManager:  true,
 }
 
+// ActorService is the actor of the few events that nobody caused by a request.
+const ActorService = "voting service"
+
 // Event describes one action, as supplied by the code that performs it.
 type Event struct {
-	// Actor is the email of the person acting.
+	// Actor is the email of the person acting, or ActorService.
 	Actor  string `json:"actor"`
 	Action Action `json:"action"`
 	// IssueID is set exactly when the action concerns an issue.

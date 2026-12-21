@@ -32,7 +32,7 @@ type issueContent struct {
 	// Results have no options until they are revealed.
 	Results issueResults
 	SiteURL string
-	// MayDelete offers deletion: to administrators, for archived issues.
+	// MayDelete offers deletion: to administrators, for finished issues.
 	MayDelete bool
 }
 
@@ -50,7 +50,7 @@ func (site *site) showIssue(response http.ResponseWriter, request *http.Request,
 		Issue:     shown,
 		Results:   resultsOf(shown),
 		SiteURL:   "https://" + site.PublicHostname + "/",
-		MayDelete: visitor.MayAdministerSite() && shown.State == issue.StateArchived,
+		MayDelete: visitor.MayAdministerSite() && shown.State.IsFinished(),
 	}
 	site.show(response, http.StatusOK, pageIssue, pageData{Title: "Manage issue " + shown.ID, Visitor: &visitor, Content: content})
 }

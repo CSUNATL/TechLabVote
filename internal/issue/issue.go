@@ -10,7 +10,7 @@ import (
 )
 
 // State is a stage in an issue's life: draft → open ⇄ closed → revealed →
-// archived.
+// archived. An issue whose votes were lost ends as void instead.
 type State string
 
 const (
@@ -25,15 +25,20 @@ const (
 	StateRevealed State = "revealed"
 	// StateArchived keeps the issue and its results. Only deletion can follow.
 	StateArchived State = "archived"
-	// StateDeleted marks an archived issue an administrator deleted. Only its
+	// StateVoid marks an issue whose votes were lost before they were counted, as
+	// after restoring a backup, which never holds votes. It has no results, and only
+	// deletion can follow. The vote must be held again as a new issue.
+	StateVoid State = "void"
+	// StateDeleted marks an archived or void issue an administrator deleted. Only its
 	// number is kept, so that numbers are never reused; everything else is erased.
 	// Deleted issues are invisible to every method of the registry.
 	StateDeleted State = "deleted"
 )
 
-// isFinished reports whether an issue no longer blocks the creation of the next.
-func (state State) isFinished() bool {
-	return state == StateArchived || state == StateDeleted
+// IsFinished reports whether an issue can no longer change, apart from being
+// deleted, and so no longer blocks the creation of the next.
+func (state State) IsFinished() bool {
+	return state == StateArchived || state == StateVoid || state == StateDeleted
 }
 
 // ShowsResults reports whether the results may be seen in this state, by those who

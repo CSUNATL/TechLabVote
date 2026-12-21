@@ -26,7 +26,7 @@ func (registry *Registry) Create(actor, text string, options []string) (Issue, e
 		defer registry.mutex.Unlock()
 
 		count := len(registry.issues)
-		if count > 0 && !registry.issues[count-1].State.isFinished() {
+		if count > 0 && !registry.issues[count-1].State.IsFinished() {
 			return ErrIssueActive
 		}
 
@@ -185,7 +185,7 @@ func (registry *Registry) Archive(actor, id string) error {
 	return nil
 }
 
-// Delete erases an archived issue: its wording, voters, managers, and results.
+// Delete erases an archived or void issue: its wording, voters, managers, and results.
 // Only administrators may. The record of its number remains, and so do the audit
 // entries about it, as the audit log cannot be altered.
 func (registry *Registry) Delete(actor, id string) error {
@@ -193,7 +193,7 @@ func (registry *Registry) Delete(actor, id string) error {
 		if !identify(actor).MayAdministerSite() {
 			return audit.Event{}, ErrNotPermitted
 		}
-		if issue.State != StateArchived {
+		if !issue.State.IsFinished() {
 			return audit.Event{}, ErrWrongState
 		}
 		*issue = Issue{ID: issue.ID, State: StateDeleted}
@@ -205,7 +205,7 @@ func (registry *Registry) Delete(actor, id string) error {
 // the results once they are revealed. It cannot be changed after archiving.
 func (registry *Registry) SetResultsPublic(actor, id string, public bool) error {
 	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
-		if issue.State == StateArchived {
+		if issue.State.IsFinished() {
 			return audit.Event{}, ErrWrongState
 		}
 		if issue.ResultsPublic == public {
@@ -268,7 +268,7 @@ func (registry *Registry) RemoveVoter(actor, id, emailAddress string) error {
 // PromoteManager makes a site user a manager of the issue.
 func (registry *Registry) PromoteManager(actor, id, emailAddress string) error {
 	return registry.change(actor, id, func(issue *Issue, identify roles.Identifier) (audit.Event, error) {
-		if issue.State == StateArchived {
+		if issue.State.IsFinished() {
 			return audit.Event{}, ErrWrongState
 		}
 		if err := requireSiteUsers([]string{emailAddress}, identify); err != nil {
@@ -287,7 +287,7 @@ func (registry *Registry) PromoteManager(actor, id, emailAddress string) error {
 // each other and themselves. The person need not still be a site user.
 func (registry *Registry) DemoteManager(actor, id, emailAddress string) error {
 	return registry.change(actor, id, func(issue *Issue, _ roles.Identifier) (audit.Event, error) {
-		if issue.State == StateArchived {
+		if issue.State.IsFinished() {
 			return audit.Event{}, ErrWrongState
 		}
 		if !issue.MembershipOf(emailAddress).Manager {
@@ -312,7 +312,7 @@ func (issue Issue) checkVotersMayBeAdded() error {
 	if issue.AcceptsNewVoters() {
 		return nil
 	}
-	if issue.State == StateArchived {
+	if issue.State.IsFinished() {
 		return ErrWrongState
 	}
 	return ErrVotersFrozen

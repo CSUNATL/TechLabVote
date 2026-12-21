@@ -8,6 +8,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,12 +25,17 @@ const (
 	settingRootAdminEmail    = "ROOT_ADMIN_EMAIL"
 	settingDataDir           = "DATA_DIR"
 	settingDataEncryptionKey = "DATA_ENCRYPTION_KEY"
+	settingBackupDir         = "BACKUP_DIR"
 	settingTLSMode           = "TLS_MODE"
 	settingTLSCertFile       = "TLS_CERT_FILE"
 	settingTLSKeyFile        = "TLS_KEY_FILE"
 	settingACMEContactEmail  = "ACME_CONTACT_EMAIL"
 	settingACMEDirectoryURL  = "ACME_DIRECTORY_URL"
 )
+
+// defaultBackupDir is used if no backup directory is set. deploy/install.sh creates
+// it, and the service unit makes it writable.
+const defaultBackupDir = "/var/backups/votingapp"
 
 // knownSettings lists every accepted name, so that a misspelt one is reported
 // rather than silently ignored.
@@ -41,6 +47,7 @@ var knownSettings = []string{
 	settingRootAdminEmail,
 	settingDataDir,
 	settingDataEncryptionKey,
+	settingBackupDir,
 	settingTLSMode,
 	settingTLSCertFile,
 	settingTLSKeyFile,
@@ -69,7 +76,9 @@ type Config struct {
 	DataDir string
 	// DataEncryptionKey reveals exactly 32 raw bytes, already base64-decoded.
 	DataEncryptionKey Secret
-	TLS               TLSConfig
+	// BackupDir is an absolute path. Its existence is not checked here.
+	BackupDir string
+	TLS       TLSConfig
 }
 
 // OIDCConfig describes the Keycloak client used for login.
@@ -125,6 +134,7 @@ func buildConfig(settings map[string]string) (Config, error) {
 		RootAdminEmail:    reader.required(settingRootAdminEmail, email.Normalize),
 		DataDir:           reader.required(settingDataDir, parseAbsolutePath),
 		DataEncryptionKey: Secret{reader.required(settingDataEncryptionKey, parseEncryptionKey)},
+		BackupDir:         cmp.Or(reader.optional(settingBackupDir, parseAbsolutePath), defaultBackupDir),
 		TLS:               buildTLSConfig(reader),
 	}
 

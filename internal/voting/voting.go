@@ -47,6 +47,25 @@ func (data Data) Count(issueID string, optionCount int) ([]int, error) {
 	return counts, nil
 }
 
+// IsLost reports whether an issue that was opened has neither a signing key nor any
+// votes left. A missing key with votes still present is an error: the votes may be
+// all that a damaged data directory still holds, so nothing may be decided here.
+func (data Data) IsLost(issueID string) (bool, error) {
+	hasKey, err := data.Credentials.HasKey(issueID)
+	if err != nil || hasKey {
+		return false, err
+	}
+	hasRecord, recordErr := data.Credentials.HasRecord(issueID)
+	hasBallots, ballotErr := data.Ballots.HasBallots(issueID)
+	if err := errors.Join(recordErr, ballotErr); err != nil {
+		return false, err
+	}
+	if hasRecord || hasBallots {
+		return false, errors.New("the signing key is missing although votes are stored; the data directory is damaged")
+	}
+	return true, nil
+}
+
 // Discard deletes the signing key, the record of issued credentials, and the
 // ballots.
 func (data Data) Discard(issueID string) error {

@@ -28,7 +28,7 @@
 <section>
 <h2>Past issues</h2>
 <ul>
-{{range .}}<li><a href="/u/issues/{{.ID}}">{{.ID}}. {{.Text}}</a></li>{{end}}
+{{range .}}<li><a href="/u/issues/{{.ID}}">{{.ID}}. {{.Text}}</a>{{if eq .State "void"}} (void){{end}}</li>{{end}}
 </ul>
 </section>
 {{end}}

@@ -168,6 +168,26 @@ func (issuer *Issuer) CountIssued(issueID string) (int, error) {
 	return len(data.issued), nil
 }
 
+// HasKey reports whether an issue has a signing key.
+func (issuer *Issuer) HasKey(issueID string) (bool, error) {
+	_, err := issuer.PublicKey(issueID)
+	if errors.Is(err, ErrNoKey) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// HasRecord reports whether a record of issued credentials is stored, also if the
+// signing key is missing.
+func (issuer *Issuer) HasRecord(issueID string) (bool, error) {
+	var issued map[string]issuance
+	err := issuer.store.ReadJSON(issuanceName(issueID), &issued)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Discard deletes an issue's signing key and the record of who obtained a
 // credential (STOR-4). It is meant for archived issues and may be repeated.
 func (issuer *Issuer) Discard(issueID string) error {

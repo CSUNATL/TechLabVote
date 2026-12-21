@@ -39,6 +39,7 @@ deploy/build.sh "$build_directory/votingapp"
 
 sudo install -o root -g root -m 0755 "$build_directory/votingapp" /usr/local/bin/votingapp
 sudo install -o root -g root -m 0644 deploy/votingapp.service /etc/systemd/system/votingapp.service
+sudo install -d -o votingapp -g votingapp -m 0700 /var/backups/votingapp
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet votingapp
 sudo systemctl restart votingapp

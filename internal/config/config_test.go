@@ -77,6 +77,7 @@ func TestLoadReturnsNormalisedConfiguration(t *testing.T) {
 		RootAdminEmail:    "root.admin@example.edu",
 		DataDir:           "/var/lib/votingapp",
 		DataEncryptionKey: Secret{testKeyBytes},
+		BackupDir:         defaultBackupDir,
 		TLS:               TLSConfig{Mode: TLSModeACME, ACMEContactEmail: "ops@example.edu"},
 	}
 	if config != expected {
@@ -119,6 +120,19 @@ func TestBuildConfigFilesMode(t *testing.T) {
 	}
 	if config.TLS != expected {
 		t.Errorf("TLS = %+v, expected %+v", config.TLS, expected)
+	}
+}
+
+func TestBuildConfigKeepsBackupDir(t *testing.T) {
+	config, err := buildConfig(settingsWith(map[string]string{settingBackupDir: "/srv/backups"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.BackupDir != "/srv/backups" {
+		t.Errorf("BackupDir = %q", config.BackupDir)
+	}
+	if _, err := buildConfig(settingsWith(map[string]string{settingBackupDir: "backups"})); err == nil {
+		t.Error("a relative path was accepted")
 	}
 }
 

@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"vote.techlab.csun.edu/votingapp/internal/audit"
 	"vote.techlab.csun.edu/votingapp/internal/auth"
+	"vote.techlab.csun.edu/votingapp/internal/backup"
 	"vote.techlab.csun.edu/votingapp/internal/ballot"
 	"vote.techlab.csun.edu/votingapp/internal/blind"
 	"vote.techlab.csun.edu/votingapp/internal/config"
@@ -59,7 +61,15 @@ func run(environmentFile string, logger *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	return serving.Run(ctx, settings, handler, logger)
+
+	var backups sync.WaitGroup
+	backups.Go(func() { backup.NewKeeper(dataStore, settings.BackupDir, logger).Run(ctx) })
+	err = serving.Run(ctx, settings, handler, logger)
+	// A backup in progress must finish before the store is closed. The service may
+	// also have stopped by itself, in which case ctx has not ended yet.
+	stop()
+	backups.Wait()
+	return err
 }
 
 // assemble loads the stored data and connects the application's parts.

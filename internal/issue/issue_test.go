@@ -51,6 +51,10 @@ func (fake *fakeVotingData) Prepare(issueID string) error {
 	return fake.failure
 }
 
+func (fake *fakeVotingData) IsLost(issueID string) (bool, error) {
+	return !fake.prepared[issueID], fake.failure
+}
+
 // Count reports one more vote for each option than for the one before.
 func (fake *fakeVotingData) Count(_ string, optionCount int) ([]int, error) {
 	counts := make([]int, optionCount)
@@ -594,6 +598,36 @@ func TestCountsExistOnlyOnceRevealed(t *testing.T) {
 	expectCounts("revealed", 0, 1)
 	must(t, site.Archive(alice, id))
 	expectCounts("archived", 0, 1)
+}
+
+// TestIssueWithoutVotesBecomesVoid restarts the site after the voting data was lost,
+// in each state. Only an opened issue without revealed results is affected.
+func TestIssueWithoutVotesBecomesVoid(t *testing.T) {
+	expected := map[State]State{
+		StateDraft: StateDraft, StateOpen: StateVoid, StateClosed: StateVoid,
+		StateRevealed: StateRevealed, StateArchived: StateArchived,
+	}
+	for before, after := range expected {
+		site := newTestSite(t)
+		id := site.issueIn(t, before)
+		clear(site.voting.prepared)
+		site.store.Close()
+		site.open(t)
+		if state := site.mustFind(t, id).State; state != after {
+			t.Errorf("%s became %s, expected %s", before, state, after)
+		}
+	}
+}
+
+// TestDamagedVotingDataPreventsStart checks that nothing is decided about an issue
+// if it is unclear whether its votes are lost.
+func TestDamagedVotingDataPreventsStart(t *testing.T) {
+	site := newTestSite(t)
+	site.issueIn(t, StateOpen)
+	site.voting.failure = errors.New("test failure")
+	if _, err := OpenRegistry(site.store, site.log, site.directory, site.voting); err == nil {
+		t.Error("the site started")
+	}
 }
 
 func TestWhileOpenAdmitsOnlyOpenIssues(t *testing.T) {

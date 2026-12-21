@@ -3,6 +3,7 @@
 {{$issue := .Content.Issue}}
 {{$address := printf "/u/issues/%s" $issue.ID}}
 <p><span class="state">{{$issue.State}}</span> {{if $issue.ResultsPublic}}<span class="state">public results</span>{{end}}</p>
+{{if eq $issue.State "void"}}<p><strong>This issue is void.</strong> Its votes were lost before they were counted, as happens when a backup is restored. Please hold the vote again as a new issue.</p>{{end}}
 <div class="wording">{{$issue.Text}}</div>
 {{if .Content.Results.Options}}
 <h2>Results</h2>
@@ -48,7 +49,7 @@
 </section>
 {{end}}
 
-{{if ne $issue.State "archived"}}
+{{if not $issue.State.IsFinished}}
 <section>
 <h2>Voting</h2>
 {{if eq $issue.State "draft"}}
@@ -118,13 +119,13 @@
 
 <section>
 <h2>Managers ({{len $issue.Managers}})</h2>
-{{$archived := eq $issue.State "archived"}}
+{{$finished := $issue.State.IsFinished}}
 <table>
 {{range $issue.Managers}}
-<tr><td>{{.}}</td><td>{{if not $archived}}<form method="post" action="{{$address}}/managers/demote">{{template "token" $visitor}}<input type="hidden" name="email" value="{{.}}"><button>Demote</button></form>{{end}}</td></tr>
+<tr><td>{{.}}</td><td>{{if not $finished}}<form method="post" action="{{$address}}/managers/demote">{{template "token" $visitor}}<input type="hidden" name="email" value="{{.}}"><button>Demote</button></form>{{end}}</td></tr>
 {{end}}
 </table>
-{{if not $archived}}
+{{if not $finished}}
 <form method="post" action="{{$address}}/managers/promote">
 {{template "token" $visitor}}
 <label for="manager">Make a site user a manager</label>

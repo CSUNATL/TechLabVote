@@ -37,7 +37,7 @@ The session cookie is scoped with `Path=/u`, so the browser does not send it to 
 - **Credential issuance is recorded per voter, and issuance happens at first vote (ANON-13).** The server must remember issuance to refuse a second credential. Because a credential is issued only when a voter submits their first vote, the issuance record is in practice a list of **who voted** (never how). The application never displays it to anyone, administrators included, but a disk holder with the `.env` key can read it. This is the cost of ANON-13; the alternative (issue on first view) hides participation but locks out a voter who loses browser data before voting.
 - **Arithmetic leakage.** Unanimous results and tiny turnouts reveal votes. Accepted (ANON-11).
 - **Reopen differencing.** Two tallies taken at different times could show how someone voted in between. The application therefore counts only once, when the results are revealed, after which voting cannot be reopened (ISS-19). A holder of the disk and the `.env` key can still count at any time.
-- **Copies taken over time.** Two copies of the data taken at different moments while an issue is open (backups, filesystem snapshots, virtual-machine snapshots) can be compared by anyone who also holds the `.env` key. If they differ by one new issuance entry and one new ballot, that voter is linked to that ballot. Blind signatures protect a single copy of the data, not a sequence of copies. Mitigations (STOR-7, STOR-8): the backup subcommand omits an open issue's issuance record and ballots, and the operator takes no host snapshots while an issue is open. The second is an operating rule the software cannot enforce.
+- **Copies taken over time.** Two copies of the data taken at different moments while an issue is open (backups, filesystem snapshots, virtual-machine snapshots) can be compared by anyone who also holds the `.env` key. If they differ by one new issuance entry and one new ballot, that voter is linked to that ballot. Blind signatures protect a single copy of the data, not a sequence of copies. Mitigations (STOR-7, STOR-8): backups omit every issue's issuance record and ballots, and the operator takes no host snapshots while an issue is open. The second is an operating rule the software cannot enforce.
 - **Old versions on the disk.** Every change writes a new version of the issuance or ballot file, and the old version is not erased. The server is a container on ZFS, which never overwrites in place, so old versions can remain until their space is reused, even without snapshots. Someone who recovers them and holds the `.env` key can compare them exactly as in the previous point. `.env` is on the same storage, so the encryption is no obstacle to someone holding the whole disk. Keeping this data only in memory would close the gap but lose the votes at every restart; the owner chose on 2026-12-21 that votes must survive (STOR-10). Mitigations are operational: encrypt the container host's disks with a key not stored on them, limit who can administer that host, take no snapshots while an issue is open, and destroy or wipe retired disks.
 - **File modification time** of the ballot file shows when the most recent ballot arrived, not whose it was.
 - **File size** of the issuance record and the ballot file shows the turnout to anyone who can list the data directory, even without the `.env` key. Only the service account and root can.
@@ -177,7 +177,7 @@ Safari deletes what a site has stored after seven days of browser use without a 
 
 Site users and issues each have a lock. Where both are needed, the site user lock is always taken first. This keeps a person from being removed as a site user at the moment they are added as a voter.
 
-State machine: `draft → open ⇄ closed → revealed → archived → deleted`. A deleted issue keeps only its number and state, so numbers are never reused; every registry method treats it as absent (ISS-17). At most one issue is outside `archived` at any time (ISS-12); the storage layout stays per-issue so this limit can be lifted later without migration.
+State machine: `draft → open ⇄ closed → revealed → archived → deleted`, and `open` or `closed → void → deleted` if the votes were lost (STOR-11). A deleted issue keeps only its number and state, so numbers are never reused; every registry method treats it as absent (ISS-17). At most one issue is outside `archived` at any time (ISS-12); the storage layout stays per-issue so this limit can be lifted later without migration.
 
 Public results are served without a session. The handler returns only the issue text, the choice text, the counts, and the numbers of eligible voters and of those added after opening, and only for issues that are `public` and `revealed` or `archived`.
 
@@ -212,8 +212,9 @@ data/
 - **Ballots are one file per issue, not one file per ballot.** Per-ballot files would give each ballot a modification time. The file is rewritten whole on every change with entries sorted by ballot identifier, so file order carries no arrival order.
 - **No identity crosses between `issuance.json.enc` and `ballots.json.enc`.** No field, timestamp, or counter is shared. This is the central invariant; `expectRecordsShareNothing` in `internal/web/browser_test.go` tests it on real records.
 - **Writes.** Temporary file, fsync, rename, fsync directory. Directories `0700`, files `0600`. One mutex serialises all writes in process, plus `flock` on `data/lock` to stop a second instance.
-- **Archive.** Keeps the counts made when the results were revealed, and deletes the signing key, issuance record, and ballots. The deletion is repeated at every program start for all archived and deleted issues, in case it failed. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, and earlier backups keep the files until they expire (14 days).
-- **Backup** (not built yet; `HANDOFF.md` section 10, step 11a). A subcommand of the binary takes the store lock and writes a consistent copy of `DATA_DIR` to a given destination. It skips `issuance.json.enc` and `ballots.json.enc` of an issue in state `open`, and `acme/`, whose keys are not encrypted. Files are copied still encrypted.
+- **Archive.** Keeps the counts made when the results were revealed, and deletes the signing key, issuance record, and ballots. The deletion is repeated at every program start for all archived and deleted issues, in case it failed. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, but backups never contain these files.
+- **Backup.** The service writes `votingapp-YYYY-MM-DD.tar` to `BACKUP_DIR` every night at 10:00 UTC (2 or 3 a.m. in California), or at the next start if it was not running then, and keeps 14 days. It holds the site users, the audit log, and each issue's `issue.json.enc`, all still encrypted and all as they were at one moment. It never holds signing keys, issuance records, ballots (STOR-7), or `acme/`. A stored file that `internal/backup` does not know makes the backup fail, so that new kinds of files need a decision. A failure is logged and tried again every hour; voting goes on.
+- **Restore.** `deploy/restore.sh` unpacks a backup into an empty data directory. At every start the service marks as `void` each issue that was opened but not revealed and has no voting data (STOR-11).
 - **Audit log.** Each record is encrypted separately and holds the hash of the previous record, so alteration, reordering, or removal of a record is detectable, except removal of the newest records or of the whole log. An action is recorded before it is carried out, and is abandoned if recording fails.
 
 ---
@@ -242,6 +243,7 @@ data/
 | `ROOT_ADMIN_EMAIL` | Initial administrator; cannot be demoted |
 | `DATA_DIR` | Path of the data directory |
 | `DATA_ENCRYPTION_KEY` | 32 random bytes, base64 |
+| `BACKUP_DIR` | Optional. Where nightly backups are written; `/var/backups/votingapp` if absent |
 | `TLS_MODE` | `acme` or `files` |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | Used when `TLS_MODE=files` |
 | `ACME_CONTACT_EMAIL` | Used when `TLS_MODE=acme` |
@@ -265,7 +267,7 @@ internal/blind/       blind signatures; shared by server and browser
 internal/credential/  blind-signature issuance
 internal/ballot/      ballot verification, storage, tally
 internal/audit/       hash-chained audit log
-internal/backup/      (not built yet) consistent copy of the data directory, omitting open-issue ballot data
+internal/backup/      nightly copy of the data without any voting data
 internal/version/     identifies the running code
 internal/serving/     HTTPS and HTTP listeners, certificates
 internal/web/         HTTP handlers, split into authenticated and anonymous

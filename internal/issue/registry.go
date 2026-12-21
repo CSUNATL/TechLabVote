@@ -32,6 +32,10 @@ type VotingData interface {
 	// Count returns the votes for each option. It is called when voting is closed,
 	// while no vote can arrive.
 	Count(issueID string, optionCount int) ([]int, error)
+	// IsLost reports whether the votes and everything needed for voting are gone,
+	// although Prepare was called and Discard was not. It returns an error if only a
+	// part is missing.
+	IsLost(issueID string) (bool, error)
 	// Discard deletes everything that is no longer needed once an issue is
 	// archived. It may be repeated.
 	Discard(issueID string) error
@@ -47,7 +51,7 @@ type Registry struct {
 
 	// mutex must be taken inside directory.WhileUnchanged when both are needed.
 	mutex sync.RWMutex
-	// issues are in order of creation. Only the last can be other than archived.
+	// issues are in order of creation. Only the last can be unfinished.
 	// It changes only after the store has.
 	issues []Issue
 }
@@ -60,23 +64,60 @@ type Registry struct {
 //
 // The voting data of every finished issue is discarded again, in case that failed or
 // the program stopped when the issue was archived. Deleted issues are included, as
-// one may have been deleted before its voting data was.
+// one may have been deleted before its voting data was. An issue whose votes were
+// lost becomes void.
 func OpenRegistry(dataStore *store.Store, auditLog *audit.Log, directory *roles.Directory, votingData VotingData) (*Registry, error) {
 	issues, err := loadIssues(dataStore)
 	if err != nil {
 		return nil, err
 	}
 	for _, issue := range issues {
-		if !issue.State.isFinished() {
+		if !issue.State.IsFinished() {
 			continue
 		}
 		if err := votingData.Discard(issue.ID); err != nil {
 			return nil, fmt.Errorf("discard voting data of issue %s: %w", issue.ID, err)
 		}
 	}
-	return &Registry{
+	registry := &Registry{
 		store: dataStore, auditLog: auditLog, directory: directory, votingData: votingData, issues: issues,
-	}, nil
+	}
+	if err := registry.voidIssuesWithoutVotes(); err != nil {
+		return nil, err
+	}
+	return registry, nil
+}
+
+// voidIssuesWithoutVotes gives the state StateVoid to every issue that was opened
+// but whose votes are gone. This is so after a backup was restored. Such an issue
+// must never resume: people who voted before the loss would hold credentials for a
+// key that no longer exists, and closing it would show a result of zero votes.
+//
+// If only part of the voting data is missing, the directory is damaged. That is an
+// error and keeps the service from starting, so that the operator can save the rest.
+func (registry *Registry) voidIssuesWithoutVotes() error {
+	for position, issue := range registry.issues {
+		if issue.State != StateOpen && issue.State != StateClosed {
+			continue
+		}
+		lost, err := registry.votingData.IsLost(issue.ID)
+		if err != nil {
+			return fmt.Errorf("voting data of issue %s: %w", issue.ID, err)
+		}
+		if !lost {
+			continue
+		}
+		issue.State = StateVoid
+		event := audit.Event{
+			Actor: audit.ActorService, Action: audit.ActionVoidIssue, IssueID: issue.ID,
+			Detail: "no voting data was found when the service started, as after restoring a backup",
+		}
+		if err := registry.recordAndSave(event, issue); err != nil {
+			return err
+		}
+		registry.issues[position] = issue
+	}
+	return nil
 }
 
 // loadIssues reads issues 1, 2, 3, … until there are no more. A deleted issue
@@ -93,7 +134,7 @@ func loadIssues(dataStore *store.Store) ([]Issue, error) {
 		if err != nil {
 			return nil, fmt.Errorf("load issue %s: %w", id, err)
 		}
-		if len(issues) > 0 && !issues[len(issues)-1].State.isFinished() {
+		if len(issues) > 0 && !issues[len(issues)-1].State.IsFinished() {
 			return nil, fmt.Errorf("issue %s exists although the one before it is not archived", id)
 		}
 		issues = append(issues, stored)
@@ -138,7 +179,7 @@ func (registry *Registry) ActiveMembership(emailAddress string) roles.Membership
 	defer registry.mutex.RUnlock()
 	var active roles.Membership
 	for _, issue := range registry.issues {
-		if issue.State.isFinished() {
+		if issue.State.IsFinished() {
 			continue
 		}
 		membership := issue.MembershipOf(emailAddress)

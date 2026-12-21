@@ -56,7 +56,7 @@ All roles are subsets of the site user list.
 |---|---|
 | ISS-1 [D] | An issue has administrator-defined text and administrator-defined options. Option text is free-form, not limited to yes/no, so negatively worded issues (for example votes of no confidence) can be made unambiguous. |
 | ISS-2 [D] | Each issue has its own voter list, its own manager list, and its own results. |
-| ISS-3 [D] | Issue states: `draft`, `open`, `closed`, `revealed`, `archived`. |
+| ISS-3 [D] | Issue states: `draft`, `open`, `closed`, `revealed`, `archived`; and `void` for an issue whose votes were lost (STOR-11). |
 | ISS-4 [D] | Administrators and the issue's managers open and close voting. |
 | ISS-5 [D] | A closed issue can be reopened, but only until its results are revealed (ISS-19). |
 | ISS-19 [D] | Closing ends voting but shows results to nobody, managers and administrators included. Administrators and the issue's managers reveal the results in a separate step, which cannot be undone and rules out reopening. An issue can be archived only after that. Otherwise a manager could close, read the counts, reopen, and learn from the next counts how someone voted in between. Decided by the owner on 2026-12-21, after the security review. |
@@ -114,9 +114,10 @@ All roles are subsets of the site user list.
 | STOR-10 [D] | An open issue survives a crash or reboot of the server: votes already accepted are kept and voting continues without restarting the issue. Its issuance record, ballots, and signing key are therefore kept on disk. The anonymity cost is in `ARCHITECTURE.md` section 2.1, "Old versions on the disk". |
 | STOR-4 [D] | When an issue is archived, its issuance record, its individual ballots, and its signing private key are deleted. |
 | STOR-5 [D] | An archived issue's text, choices, counts, `public` flag, voter list, and manager list are kept until an administrator deletes the issue (ISS-17). The audit log is kept indefinitely. |
-| STOR-6 [D] | The binary provides a backup subcommand that writes a consistent copy of the data directory. |
-| STOR-7 [D] | While an issue is `open`, a backup omits that issue's issuance record and ballots, because successive copies could link voters to ballots. Votes cast so far are lost if the disk fails during open voting; the vote is then rerun. |
-| STOR-8 [D] | Backups never include `.env`. Operating policy: nightly to another host, 14-day retention, no filesystem or virtual-machine snapshots while an issue is open, encryption key escrowed off-host and apart from backups with two holders. |
+| STOR-6 [D] | The running service writes a consistent copy of its data every night to a local directory. The operator's own tools copy that directory to another host. Decided by the owner on 2026-12-21, replacing a backup subcommand, which could not run beside the service. |
+| STOR-7 [D] | A backup never contains any issue's signing key, issuance record, or ballots, whatever its state, because successive copies could link voters to ballots. An issue can be closed and reopened between two backups, so leaving them out only while it is open would not be enough. Votes not yet revealed are lost if the disk fails; the vote is then rerun. |
+| STOR-11 [D] | An issue restored from a backup before its results were revealed never resumes. The service marks it `void` when it starts; it has no results, and the vote is held again as a new issue. If only part of the voting data is missing, the service does not start. |
+| STOR-8 [D] | Backups never include `.env` or the certificate keys. Operating policy: nightly to another host, 14-day retention, no filesystem or virtual-machine snapshots while an issue is open, encryption key escrowed off-host and apart from backups with two holders. |
 
 ## 8. Deployment
 

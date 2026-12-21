@@ -14,12 +14,12 @@ const (
 	publicResultsPath = "/results"
 )
 
-// currentIssue returns the issue that is not archived, if there is one. There is
+// currentIssue returns the issue that is not finished, if there is one. There is
 // never more than one, as a new issue can only be created once the last one is
-// archived.
+// finished.
 func (site *site) currentIssue() (issue.Issue, bool) {
 	for _, existing := range site.Issues.All() {
-		if existing.State != issue.StateArchived {
+		if !existing.State.IsFinished() {
 			return existing, true
 		}
 	}
@@ -81,7 +81,7 @@ type adminContent struct {
 	// Current is the issue that is not archived; HasCurrent tells whether it exists.
 	Current    issue.Issue
 	HasCurrent bool
-	// Past are the archived issues, newest first.
+	// Past are the archived and void issues, newest first.
 	Past []issue.Issue
 }
 
@@ -94,7 +94,7 @@ func (site *site) showAdmin(response http.ResponseWriter, _ *http.Request, visit
 	}
 	var content adminContent
 	for _, existing := range site.Issues.All() {
-		if existing.State == issue.StateArchived {
+		if existing.State.IsFinished() {
 			content.Past = append(content.Past, existing)
 		} else {
 			content.Current, content.HasCurrent = existing, true

@@ -150,6 +150,14 @@ func (box *Box) Count(issueID string, optionCount int) ([]int, error) {
 	return counts, nil
 }
 
+// HasBallots reports whether any ballot is stored for an issue.
+func (box *Box) HasBallots(issueID string) (bool, error) {
+	box.mutex.Lock()
+	defer box.mutex.Unlock()
+	ballots, err := box.load(issueID)
+	return len(ballots) > 0, err
+}
+
 // LookupRequest asks for the current version of a ballot. Only the holder of the
 // ballot access key can make one, and the answer reveals nothing the holder could
 // not already change.
