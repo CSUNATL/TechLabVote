@@ -138,7 +138,7 @@ A JSON file downloaded by the voter containing: issue identifier, ballot key pai
 - Sessions are held in server memory, keyed by a random 256-bit identifier. A restart logs everyone out; nothing about sessions reaches disk. A session ends after 30 minutes idle or 8 hours in total.
 - Cookie: `__Secure-session`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/u`. `Lax` is required so the cookie survives the redirect back from Keycloak.
 - Every state-changing authenticated request carries a per-session anti-forgery token.
-- Logout ends this application's session only. The person stays logged in at Keycloak.
+- Logout ends this application's session, then the login at Keycloak (AUTH-8). `https://vote.techlab.csun.edu/` must be registered on the client as a valid post-logout redirect URI. Whether campus login also ends depends on the realm's `csun` identity provider settings.
 - The root admin is recognised by comparing the session email with `ROOT_ADMIN_EMAIL` on every authorisation check, so no data-file edit can demote them.
 
 ---
@@ -150,7 +150,7 @@ A JSON file downloaded by the voter containing: issue identifier, ballot key pai
 | Maintain site users, promote and demote admins | Yes | No | No | No |
 | Create issue (only when no other issue is non-archived) | Yes | No | No | No |
 | Edit issue text and options (`draft` only) | Yes | Yes | No | No |
-| Add voters (`draft`, `open`, `closed`) | Yes | Yes | No | No |
+| Add voters (`draft`, and `open` until the first close) | Yes | Yes | No | No |
 | Remove voters (`draft` only) | Yes | Yes | No | No |
 | Promote and demote managers of the issue | Yes | Yes | No | No |
 | Open, close, reopen | Yes | Yes | No | No |
@@ -199,7 +199,7 @@ data/
 - Certificate from Let's Encrypt via `golang.org/x/crypto/acme/autocert`. The binary requests, installs, and renews it; no manual certificate handling. Certificate files named in `.env` remain as a fallback. Operator steps are in `HANDOFF.md` section 8.
 - The ACME account key and certificate private key are cached in `DATA_DIR/acme/` (`0700`).
 - Binding 443 and 80 without root: systemd `AmbientCapabilities=CAP_NET_BIND_SERVICE`, service runs as a dedicated unprivileged user.
-- Headers: `Strict-Transport-Security`, `Content-Security-Policy` (`default-src 'self'`; `script-src 'self' 'wasm-unsafe-eval'`, which the WebAssembly module requires; no inline script), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, `Cache-Control: no-store` on all dynamic responses.
+- Headers: `Strict-Transport-Security`, `Content-Security-Policy` (`default-src 'self'`; `script-src 'self' 'wasm-unsafe-eval'`, which the WebAssembly module requires; no inline script), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, `form-action` limited to this site and the Keycloak host (logging out is a form that redirects there), `Cache-Control: no-store` on all dynamic responses.
 - Static assets are embedded with `go:embed`; nothing is loaded from another origin.
 - **No access log.** Application logs carry no client address and no entry for `/anon/` requests beyond aggregate error counts.
 - Rate limiting on `/anon/` is held in memory only and never written out. An invalid credential is rejected before any disk access.
@@ -234,7 +234,7 @@ internal/config/      .env loading and validation
 internal/store/       encrypted atomic JSON file store
 internal/email/       the one normal form of an email address
 internal/auth/        OIDC login, sessions, anti-forgery tokens
-internal/roles/       authorisation decisions (table in section 5)
+internal/roles/       site user list, administrators, authorisation decisions (table in section 5)
 internal/issue/       issue state machine, voter and manager lists
 internal/credential/  blind-signature issuance
 internal/ballot/      ballot verification, storage, tally

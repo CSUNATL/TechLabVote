@@ -37,6 +37,8 @@ func (session Session) acceptsToken(token string) bool {
 // trackedSession is a session with the times that decide when it ends.
 type trackedSession struct {
 	Session
+	// idToken is kept out of Session because only logging out needs it.
+	idToken  string
 	started  time.Time
 	lastUsed time.Time
 }
@@ -65,7 +67,7 @@ func newSessionTable() *sessionTable {
 // start creates a session for a person who has just logged in and returns its
 // secret identifier. It also discards expired sessions, so the table does not
 // grow with sessions that were abandoned.
-func (table *sessionTable) start(emailAddress string) (identifier string) {
+func (table *sessionTable) start(person identity) (identifier string) {
 	table.mutex.Lock()
 	defer table.mutex.Unlock()
 
@@ -78,7 +80,8 @@ func (table *sessionTable) start(emailAddress string) (identifier string) {
 
 	identifier = newRandomToken()
 	table.sessions[identifier] = trackedSession{
-		Session:  Session{Email: emailAddress, AntiForgeryToken: newRandomToken()},
+		Session:  Session{Email: person.email, AntiForgeryToken: newRandomToken()},
+		idToken:  person.idToken,
 		started:  now,
 		lastUsed: now,
 	}
@@ -105,11 +108,14 @@ func (table *sessionTable) use(identifier string) (Session, bool) {
 	return tracked.Session, true
 }
 
-// end removes a session, if it exists.
-func (table *sessionTable) end(identifier string) {
+// end removes a session and returns the ID token it was started with, or "" if
+// there was no such session.
+func (table *sessionTable) end(identifier string) (idToken string) {
 	table.mutex.Lock()
 	defer table.mutex.Unlock()
+	idToken = table.sessions[identifier].idToken
 	delete(table.sessions, identifier)
+	return idToken
 }
 
 // newRandomToken returns an unguessable text safe for cookies and URLs.

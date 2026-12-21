@@ -67,6 +67,7 @@ func (fake *fakeKeycloak) serveDiscovery(response http.ResponseWriter, _ *http.R
 		"issuer":                                fake.server.URL,
 		"authorization_endpoint":                fake.server.URL + "/login",
 		"token_endpoint":                        fake.server.URL + "/token",
+		"end_session_endpoint":                  fake.server.URL + "/logout",
 		"jwks_uri":                              fake.server.URL + "/keys",
 		"id_token_signing_alg_values_supported": []string{"RS256"},
 	})

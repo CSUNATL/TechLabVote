@@ -21,6 +21,7 @@ Markers:
 | AUTH-4 [D] | All SSO settings are read from a `.env` file. |
 | AUTH-5 [D] | `.env` names one initial user (the *root admin*). On first login that user is marked administrator. |
 | AUTH-7 [D] | The root admin is always a site user and administrator by configuration; their user record is created at first login. They are a voter only where listed. |
+| AUTH-8 [D] | Logging out also ends the person's login at Keycloak, so that the next user of a shared computer cannot log in as them. |
 | AUTH-6 [D] | An SSO-authenticated person who is not entitled to an issue sees an access-denied page containing no issue details. |
 
 ## 2. Roles
@@ -58,11 +59,12 @@ All roles are subsets of the site user list.
 | ISS-6 [D] | Issue text and option text are locked while voting is open. |
 | ISS-7 [D] | Issue text and option text are locked permanently once the issue is first opened, because ballots already cast refer to that wording. |
 | ISS-8 [D] | Voters are added by supplying a list of email addresses; each must already be a site user. |
-| ISS-9 [D] | While an issue is open, voters can be added but never removed. |
+| ISS-9 [D] | While an issue is open for the first time, voters can be added but never removed. See ISS-15 for later. |
 | ISS-10 [D] | Voters cannot be removed once voting has started, because their ballot cannot be found or withdrawn. Removal is permitted only in `draft`. |
 | ISS-11 [D] | An administrator can reset: archive the current issue and create a new one. Archived issues and their results are kept and are read-only. |
 | ISS-12 [D] | Only one issue may be non-archived at a time. The current issue must be archived before a new one is created. Chosen to keep the voter experience simple; may be relaxed later. |
 | ISS-13 [D] | Archiving is permitted to administrators and to the issue's managers. |
+| ISS-15 [D] | Voters cannot be added once the issue has been closed for the first time, even after a reopen. Closing shows the results, so the change in counts after a reopen could reveal how a late voter voted. |
 | ISS-14 [D] | A voter picks exactly one of the issue's choices ("options"). An issue has at least two choices. |
 
 ## 5. Voting and anonymity

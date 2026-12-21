@@ -5,7 +5,7 @@ Written 2026-12-21. Purpose: carry this project to `vote.techlab.csun.edu`, wher
 ## 1. Status
 
 - Building was authorised by the owner on 2026-12-21, starting with step 1 of section 10.
-- Built: `internal/config` (step 1), `internal/store` (step 2), `internal/audit` (step 3), and `internal/auth` with `internal/email` (step 4). There is no web server or program entry point yet, so a complete login against the real realm has not been tried.
+- Built: `internal/config` (step 1), `internal/store` (step 2), `internal/audit` (step 3), `internal/auth` with `internal/email` (step 4), and `internal/roles` (step 5). There is no web server or program entry point yet, so a complete login against the real realm has not been tried.
 - Specification: `REQUIREMENTS.md` (what), `ARCHITECTURE.md` (how), and this file.
 - The directory is a git repository. Go 1.27.5 is installed in `/usr/local/go`.
 - Assistant session memory does not move with the directory. These files are the complete record.
@@ -25,7 +25,7 @@ Everything marked **[D]** in `REQUIREMENTS.md`. In brief:
 - Per-issue voter and manager lists, all subsets of the site user list.
 - One non-archived issue at a time.
 - Root admin from `.env` cannot be demoted. Other admins can be promoted and demoted, including self-demotion.
-- Voters can be added while open, never removed once voting has started. A site user cannot be removed while a voter on a non-archived issue.
+- Voters can be added until the issue is first closed, never removed once voting has started. A site user cannot be removed while a voter on a non-archived issue.
 - Close, reopen, archive. Managers may archive their own issue. Archived issues and results are retained.
 - Results are counts only. The ballot list is never published.
 - Non-public results: voters, managers, and admins of that issue only. Public results: anyone visiting the site, no login.
@@ -148,7 +148,7 @@ If the host cannot be made reachable from the internet, this method does not wor
 
 | Item | Detail |
 |---|---|
-| Keycloak client | In realm `lab`: confidential client, standard flow enabled, valid redirect URI `https://vote.techlab.csun.edu/auth/callback`, `email` claim in the ID token. Record the client identifier and secret for `.env`. |
+| Keycloak client | In realm `lab`: confidential client, standard flow enabled, valid redirect URI `https://vote.techlab.csun.edu/auth/callback`, `email` claim in the ID token, valid post-logout redirect URI `https://vote.techlab.csun.edu/`. Record the client identifier and secret for `.env`. |
 | Go toolchain | Current stable release. |
 | Service account | System user `votingapp`, no password or login shell. Owns `/etc/votingapp/.env` (`0600`) and `DATA_DIR`, `/var/lib/votingapp` (`0700`). Created 2026-12-21. |
 | Program file | `/usr/local/bin/votingapp`, owned by root so that a compromised service cannot replace its own code. Not installed yet. |

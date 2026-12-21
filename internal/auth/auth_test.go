@@ -279,11 +279,41 @@ func TestLogoutEndsSession(t *testing.T) {
 	site := newTestSite(t)
 	site.beginLogin(t)
 	site.finishLogin(t)
-	site.postForm(t, "/u/logout", url.Values{AntiForgeryField: {site.currentToken(t)}})
+	response := site.postForm(t, "/u/logout", url.Values{AntiForgeryField: {site.currentToken(t)}})
 	site.expectLoggedOut(t)
+
+	destination, err := response.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if address := "https://" + destination.Host + destination.Path; address != site.keycloak.server.URL+"/logout" {
+		t.Errorf("logout led to %s, not to Keycloak", address)
+	}
+	if destination.Query().Get("id_token_hint") == "" {
+		t.Error("Keycloak was not told which login to end")
+	}
+	if address := destination.Query().Get("post_logout_redirect_uri"); address != site.server.URL+LoggedOutPath {
+		t.Errorf("Keycloak would return the browser to %q", address)
+	}
 	if remaining := len(site.authenticator.sessions.sessions); remaining != 0 {
 		t.Errorf("%d sessions remain on the server", remaining)
 	}
+}
+
+// TestLogoutEndsSessionWithoutKeycloak checks that an outage at Keycloak cannot
+// keep a session alive here.
+func TestLogoutEndsSessionWithoutKeycloak(t *testing.T) {
+	site := newTestSite(t)
+	site.beginLogin(t)
+	site.finishLogin(t)
+	site.authenticator.keycloak.provider = nil
+	site.authenticator.keycloak.httpClient = &http.Client{}
+
+	response := site.postForm(t, "/u/logout", url.Values{AntiForgeryField: {site.currentToken(t)}})
+	if response.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status = %s", response.Status)
+	}
+	site.expectLoggedOut(t)
 }
 
 func TestLoginRecoversWhenKeycloakReturns(t *testing.T) {

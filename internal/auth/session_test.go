@@ -15,7 +15,7 @@ func newTestTable() (table *sessionTable, advance func(time.Duration)) {
 
 func TestSessionEndsWhenIdle(t *testing.T) {
 	table, advance := newTestTable()
-	identifier := table.start("a@example.edu")
+	identifier := table.start(identity{email: "a@example.edu"})
 
 	advance(sessionIdleLimit - time.Second)
 	if session, found := table.use(identifier); !found || session.Email != "a@example.edu" {
@@ -34,7 +34,7 @@ func TestSessionEndsWhenIdle(t *testing.T) {
 
 func TestSessionEndsAtTotalLimitDespiteUse(t *testing.T) {
 	table, advance := newTestTable()
-	identifier := table.start("a@example.edu")
+	identifier := table.start(identity{email: "a@example.edu"})
 	const step = sessionIdleLimit / 2
 	for elapsed := step; elapsed < sessionTotalLimit; elapsed += step {
 		advance(step)
@@ -50,9 +50,9 @@ func TestSessionEndsAtTotalLimitDespiteUse(t *testing.T) {
 
 func TestStartDiscardsExpiredSessions(t *testing.T) {
 	table, advance := newTestTable()
-	table.start("a@example.edu")
+	table.start(identity{email: "a@example.edu"})
 	advance(sessionIdleLimit)
-	table.start("b@example.edu")
+	table.start(identity{email: "b@example.edu"})
 	if len(table.sessions) != 1 {
 		t.Errorf("%d sessions are held, expected 1", len(table.sessions))
 	}
@@ -60,7 +60,7 @@ func TestStartDiscardsExpiredSessions(t *testing.T) {
 
 func TestSessionsAreDistinct(t *testing.T) {
 	table, _ := newTestTable()
-	first, second := table.start("a@example.edu"), table.start("a@example.edu")
+	first, second := table.start(identity{email: "a@example.edu"}), table.start(identity{email: "a@example.edu"})
 	firstSession, _ := table.use(first)
 	secondSession, _ := table.use(second)
 	if first == second || firstSession.AntiForgeryToken == secondSession.AntiForgeryToken {
@@ -77,7 +77,7 @@ func TestSessionsAreDistinct(t *testing.T) {
 
 func TestEmptyTokenIsNeverAccepted(t *testing.T) {
 	table, _ := newTestTable()
-	session, _ := table.use(table.start("a@example.edu"))
+	session, _ := table.use(table.start(identity{email: "a@example.edu"}))
 	if session.acceptsToken("") || !session.acceptsToken(session.AntiForgeryToken) {
 		t.Error("anti-forgery token check is wrong")
 	}

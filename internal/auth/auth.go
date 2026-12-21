@@ -39,6 +39,8 @@ const (
 type Authenticator struct {
 	keycloak *keycloakClient
 	sessions *sessionTable
+	// loggedOutURL is the full address of LoggedOutPath, for Keycloak's use.
+	loggedOutURL string
 	// logger receives reasons for failed logins, never identities or addresses.
 	logger *slog.Logger
 }
@@ -46,10 +48,12 @@ type Authenticator struct {
 // New returns an Authenticator for the service at publicHostname. It does not
 // contact Keycloak.
 func New(settings config.OIDCConfig, publicHostname string, logger *slog.Logger) *Authenticator {
+	siteURL := "https://" + publicHostname
 	return &Authenticator{
-		keycloak: newKeycloakClient(settings, "https://"+publicHostname+CallbackPath),
-		sessions: newSessionTable(),
-		logger:   logger,
+		keycloak:     newKeycloakClient(settings, siteURL+CallbackPath),
+		sessions:     newSessionTable(),
+		loggedOutURL: siteURL + LoggedOutPath,
+		logger:       logger,
 	}
 }
 
@@ -93,12 +97,12 @@ func (authenticator *Authenticator) CompleteLogin(response http.ResponseWriter, 
 		return
 	}
 
-	emailAddress, err := authenticator.keycloak.identify(request.Context(), attempt, code)
+	person, err := authenticator.keycloak.identify(request.Context(), attempt, code)
 	if err != nil {
 		authenticator.refuseLogin(response, err.Error())
 		return
 	}
-	setSessionCookie(response, authenticator.sessions.start(emailAddress))
+	setSessionCookie(response, authenticator.sessions.start(person))
 	http.Redirect(response, request, HomePath, http.StatusSeeOther)
 }
 
@@ -108,17 +112,27 @@ func (authenticator *Authenticator) refuseLogin(response http.ResponseWriter, re
 	http.Error(response, "Login was not completed. Please return to the site and log in again.", http.StatusForbidden)
 }
 
-// Logout ends the current session. It must be wrapped in RequireSession and
-// routed for POST only, so that another site cannot log a person out.
-//
-// The person remains logged in at Keycloak, so logging in again from the same
-// browser may not ask for a password.
+// Logout ends the current session and then the person's login at Keycloak, so that
+// the next user of a shared computer cannot log in as them. It must be wrapped in
+// RequireSession and routed for POST only, so that another site cannot log a
+// person out.
 func (authenticator *Authenticator) Logout(response http.ResponseWriter, request *http.Request) {
-	if cookie, err := request.Cookie(sessionCookieName); err == nil {
-		authenticator.sessions.end(cookie.Value)
+	cookie, err := request.Cookie(sessionCookieName)
+	if err != nil {
+		http.Redirect(response, request, LoggedOutPath, http.StatusSeeOther)
+		return
 	}
+	idToken := authenticator.sessions.end(cookie.Value)
 	clearSessionCookie(response)
-	http.Redirect(response, request, LoggedOutPath, http.StatusSeeOther)
+
+	logoutURL, err := authenticator.keycloak.logoutURL(idToken, authenticator.loggedOutURL)
+	if err != nil {
+		authenticator.logger.Error("login at Keycloak could not be ended", "reason", err)
+		http.Error(response, "You are logged out of this site, but not of the login service. "+
+			"On a shared computer, close the browser completely.", http.StatusServiceUnavailable)
+		return
+	}
+	http.Redirect(response, request, logoutURL, http.StatusSeeOther)
 }
 
 // RequireSession lets a request reach next only if it belongs to a live session

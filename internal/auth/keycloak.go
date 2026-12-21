@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -53,35 +54,69 @@ func (client *keycloakClient) loginURL(attempt loginAttempt) (string, error) {
 		oauth2.S256ChallengeOption(attempt.CodeVerifier)), nil
 }
 
+// identity is the outcome of a successful login.
+type identity struct {
+	// email is in the form returned by email.Normalize.
+	email string
+	// idToken is the token as received. It is needed again only to log out.
+	idToken string
+}
+
 // identify exchanges the code from the callback for an ID token and returns the
-// normalised email address in it. It fails unless the token is genuine, meant for
-// this application, unexpired, and issued for this attempt.
-func (client *keycloakClient) identify(ctx context.Context, attempt loginAttempt, code string) (string, error) {
+// person it names. It fails unless the token is genuine, meant for this
+// application, unexpired, and issued for this attempt.
+func (client *keycloakClient) identify(ctx context.Context, attempt loginAttempt, code string) (identity, error) {
 	provider, err := client.discover()
 	if err != nil {
-		return "", err
+		return identity{}, err
 	}
 
 	ctx = oidc.ClientContext(ctx, client.httpClient)
 	tokens, err := client.oauthConfig(provider).Exchange(ctx, code, oauth2.VerifierOption(attempt.CodeVerifier))
 	if err != nil {
-		return "", fmt.Errorf("exchange login code: %w", err)
+		return identity{}, fmt.Errorf("exchange login code: %w", err)
 	}
 	rawIDToken, present := tokens.Extra("id_token").(string)
 	if !present {
-		return "", errors.New("Keycloak returned no ID token")
+		return identity{}, errors.New("Keycloak returned no ID token")
 	}
 
 	// Checks the signature, issuer, audience, and expiry.
 	verifier := provider.Verifier(&oidc.Config{ClientID: client.settings.ClientID})
 	idToken, err := verifier.Verify(ctx, rawIDToken)
 	if err != nil {
-		return "", fmt.Errorf("verify ID token: %w", err)
+		return identity{}, fmt.Errorf("verify ID token: %w", err)
 	}
 	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(attempt.Nonce)) != 1 {
-		return "", errors.New("ID token belongs to a different login")
+		return identity{}, errors.New("ID token belongs to a different login")
 	}
-	return emailFromToken(idToken)
+	emailAddress, err := emailFromToken(idToken)
+	if err != nil {
+		return identity{}, err
+	}
+	return identity{email: emailAddress, idToken: rawIDToken}, nil
+}
+
+// logoutURL returns the Keycloak address that ends the person's login there and
+// then sends the browser to returnURL, which must be registered in Keycloak as a
+// post-logout redirect address. The ID token shows Keycloak which login to end, so
+// that it need not ask the person to confirm.
+func (client *keycloakClient) logoutURL(idToken, returnURL string) (string, error) {
+	provider, err := client.discover()
+	if err != nil {
+		return "", err
+	}
+	var endpoints struct {
+		EndSession string `json:"end_session_endpoint"`
+	}
+	if err := provider.Claims(&endpoints); err != nil {
+		return "", fmt.Errorf("read Keycloak's description: %w", err)
+	}
+	if endpoints.EndSession == "" {
+		return "", errors.New("Keycloak does not offer logout")
+	}
+	parameters := url.Values{"id_token_hint": {idToken}, "post_logout_redirect_uri": {returnURL}}
+	return endpoints.EndSession + "?" + parameters.Encode(), nil
 }
 
 // emailFromToken returns the normalised "email" claim. The "email_verified" claim
