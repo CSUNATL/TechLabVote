@@ -16,7 +16,8 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; vertical-align: top; padding: .35rem .5rem .35rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 td form { display: inline; }
 td button { margin: 0 .25rem .25rem 0; padding: .1rem .5rem; }
-.wording { white-space: pre-wrap; background: var(--soft); padding: .75rem; border-radius: .25rem; overflow-wrap: anywhere; }
+/* An issue's text is slightly larger than its options, so that the question stands out. */
+.wording { font-size: 1.2rem; white-space: pre-wrap; background: var(--soft); padding: .75rem; border-radius: .25rem; overflow-wrap: anywhere; }
 .state { border: 1px solid var(--line); border-radius: 1rem; padding: .1rem .6rem; font-size: .85rem; }
 .note { opacity: .8; font-size: .9rem; }
 fieldset { border: 0; padding: 0; margin: 0; }
