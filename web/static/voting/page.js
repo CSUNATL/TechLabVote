@@ -12,6 +12,7 @@ const voteForm = document.getElementById("vote-form");
 const saveForm = document.getElementById("save-form");
 const restoreForm = document.getElementById("restore-form");
 const forgetButton = document.getElementById("forget-ballot");
+const keyStatus = document.getElementById("key-status");
 const buttons = panel.querySelectorAll("button");
 
 // howToChange tells voters where a vote can be changed, since only the ballot key
@@ -32,8 +33,8 @@ async function showBallot() {
   const mustRestore = hasCredential && !hasBallot && !hasUnfinishedVote;
   voteForm.hidden = mustRestore;
   saveForm.hidden = !hasBallot;
-  forgetButton.hidden = !hasBallot;
   restoreForm.hidden = hasBallot;
+  keyStatus.textContent = hasBallot ? "Your ballot key is in this browser." : "There is no ballot key in this browser.";
   markCurrentVote(hasBallot ? ballot.option : null);
   if (mustRestore) {
     return "A vote has already been recorded for you. Restore your ballot key file to see or change your vote.";
@@ -76,15 +77,23 @@ function optionText(input) {
   return label.textContent.trim();
 }
 
-// perform runs an action with the buttons disabled and reports how it went.
-async function perform(progress, action) {
+// perform runs an action with the buttons disabled and reports how it went in
+// the given place: the vote section's status, or the key file section's. The vote
+// section always ends up describing the ballot now in this browser.
+async function perform(place, progress, action) {
   buttons.forEach((button) => { button.disabled = true; });
-  status.textContent = progress;
+  place.textContent = progress;
   try {
     const outcome = await action();
-    status.textContent = [outcome, await showBallot()].filter(Boolean).join(" ");
+    const ballotDescription = await showBallot();
+    if (place === status) {
+      status.textContent = [outcome, ballotDescription].filter(Boolean).join(" ");
+    } else {
+      status.textContent = ballotDescription;
+      place.textContent = outcome;
+    }
   } catch (problem) {
-    status.textContent = `Not done: ${problem.message}`;
+    place.textContent = `Not done: ${problem.message}`;
   } finally {
     buttons.forEach((button) => { button.disabled = false; });
   }
@@ -103,16 +112,16 @@ function offerDownload(text, name) {
 voteForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const option = Number(new FormData(voteForm).get("option"));
-  perform("Submitting your vote…", async () => {
+  perform(status, "Submitting your vote…", async () => {
     await castVote(issue, voter, token, option);
-    return "Your vote was accepted. Save your ballot key below if you may want to change it from another browser.";
+    return "Your vote was accepted. Save your ballot key file below if you may want to change it from another browser.";
   });
 });
 
 saveForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const passphrase = saveForm.elements.passphrase;
-  perform("Preparing the file…", async () => {
+  perform(keyStatus, "Preparing the file…", async () => {
     offerDownload(await exportBallot(issue, voter, passphrase.value), `ballot-key-issue-${issue}.json`);
     passphrase.value = "";
     return "Your ballot key was saved as a file. Whoever has it can change your vote.";
@@ -122,7 +131,7 @@ saveForm.addEventListener("submit", (event) => {
 restoreForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const { file, passphrase } = restoreForm.elements;
-  perform("Reading the file…", async () => {
+  perform(keyStatus, "Reading the file…", async () => {
     await importBallot(issue, voter, await file.files[0].text(), passphrase.value);
     restoreForm.reset();
     return "Your ballot key was restored.";
@@ -132,7 +141,7 @@ restoreForm.addEventListener("submit", (event) => {
 forgetButton.addEventListener("click", () => {
   const question = "Remove your ballot from this browser? Your vote still counts, but you can change it only with your ballot key file.";
   if (confirm(question)) {
-    perform("Removing…", async () => {
+    perform(keyStatus, "Removing…", async () => {
       await forgetBallot(issue, voter);
       voteForm.reset();
       return "Your ballot was removed from this browser.";
@@ -141,4 +150,4 @@ forgetButton.addEventListener("click", () => {
 });
 
 panel.hidden = false;
-perform("Loading…", async () => "");
+perform(status, "Loading…", async () => "");

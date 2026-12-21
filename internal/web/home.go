@@ -73,7 +73,7 @@ func (site *site) showVote(response http.ResponseWriter, visitor visitor, open i
 		return
 	}
 	content := voteContent{Issue: open, Options: shuffled(open.Options), HasCredential: hasCredential}
-	site.show(response, http.StatusOK, pageVote, pageData{Title: "Vote", Visitor: &visitor, Content: content})
+	site.show(response, http.StatusOK, pageVote, pageData{Title: "Vote", Visitor: &visitor, Content: content, NoHeading: true})
 }
 
 // adminContent is what the administration page shows.

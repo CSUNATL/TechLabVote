@@ -40,6 +40,8 @@ type pageData struct {
 	Visitor *visitor
 	// Menu holds the links that depend on the visitor. It is filled in by show.
 	Menu menu
+	// NoHeading leaves out the page heading, for pages whose sections have their own.
+	NoHeading bool
 	// Content depends on the page.
 	Content any
 }

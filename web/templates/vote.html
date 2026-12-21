@@ -1,7 +1,9 @@
 {{define "content"}}
-<div class="wording">{{.Content.Issue.Text}}</div>
 <noscript><p>Voting needs JavaScript: your browser itself makes your ballot anonymous. Please turn JavaScript on for this site.</p></noscript>
-<section id="voting" hidden data-issue="{{.Content.Issue.ID}}" data-voter="{{.Visitor.Email}}" data-token="{{.Visitor.AntiForgeryToken}}" data-has-credential="{{.Content.HasCredential}}">
+<div id="voting" hidden data-issue="{{.Content.Issue.ID}}" data-voter="{{.Visitor.Email}}" data-token="{{.Visitor.AntiForgeryToken}}" data-has-credential="{{.Content.HasCredential}}">
+<section>
+<h2>Vote:</h2>
+<div class="wording">{{.Content.Issue.Text}}</div>
 <p id="voting-status" role="status"></p>
 <form id="vote-form">
 <fieldset aria-label="Options">
@@ -11,23 +13,27 @@
 </fieldset>
 <button>Submit vote</button>
 </form>
+</section>
+<section>
+<h2>Your ballot key file</h2>
+<p id="key-status" role="status"></p>
 <form id="save-form" hidden>
-<h2>Save your ballot key</h2>
 <p>Your ballot is anonymous, so only this browser can change your vote. To change it from another browser, or if this browser's data is cleared, you need this file. <strong>It cannot be replaced.</strong> Keep it private: whoever has it can change your vote.</p>
 <label for="save-passphrase">Passphrase to protect the file (optional; it cannot be recovered)</label>
 <input type="password" id="save-passphrase" name="passphrase" autocomplete="new-password">
 <button>Save ballot key file</button>
+<p><button type="button" id="forget-ballot">Remove my ballot from this shared computer</button></p>
 </form>
 <form id="restore-form" hidden>
-<h2>Already voted from another browser?</h2>
+<p>If you voted from another browser, restore your ballot key file here to see or change your vote.</p>
 <label for="restore-file">Ballot key file</label>
 <input type="file" id="restore-file" name="file" accept=".json,application/json" required>
 <label for="restore-passphrase">Passphrase, if the file has one</label>
 <input type="password" id="restore-passphrase" name="passphrase" autocomplete="off">
 <button>Restore ballot key</button>
 </form>
-<p><button type="button" id="forget-ballot" hidden>Remove my ballot from this shared computer</button></p>
 </section>
+</div>
 <script src="/static/wasm_exec.js" defer></script>
 <script type="module" src="/static/voting/page.js"></script>
 {{end}}

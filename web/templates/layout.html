@@ -19,7 +19,7 @@
 {{end}}
 </header>
 <main>
-<h1>{{.Title}}</h1>
+{{if not .NoHeading}}<h1>{{.Title}}</h1>{{end}}
 {{template "content" .}}
 </main>
 </body>
