@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="wording">{{.Content.Issue.Text}}</div>
 <noscript><p>Voting needs JavaScript: your browser itself makes your ballot anonymous. Please turn JavaScript on for this site.</p></noscript>
-<section id="voting" hidden data-issue="{{.Content.Issue.ID}}" data-voter="{{.Visitor.Email}}" data-token="{{.Visitor.AntiForgeryToken}}">
+<section id="voting" hidden data-issue="{{.Content.Issue.ID}}" data-voter="{{.Visitor.Email}}" data-token="{{.Visitor.AntiForgeryToken}}" data-has-credential="{{.Content.HasCredential}}">
 <p id="voting-status" role="status"></p>
 <form id="vote-form">
 <fieldset aria-label="Options">

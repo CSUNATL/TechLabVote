@@ -136,6 +136,23 @@ func (issuer *Issuer) Issue(issueID, voter string, blindedKey []byte) (blindSign
 	return blindSignature, nil
 }
 
+// HasIssued reports whether a voter has obtained their credential. Only the
+// voter is told: it lets the voting page say that a vote was recorded, when the
+// browser lacks the ballot key that alone can change it.
+func (issuer *Issuer) HasIssued(issueID, voter string) (bool, error) {
+	issuer.mutex.Lock()
+	defer issuer.mutex.Unlock()
+	data, err := issuer.load(issueID)
+	if errors.Is(err, ErrNoKey) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, issued := data.issued[voter]
+	return issued, nil
+}
+
 // CountIssued returns how many voters obtained a credential. It serves only to
 // check a count of ballots, and must not be shown, as it reveals the turnout.
 func (issuer *Issuer) CountIssued(issueID string) (int, error) {

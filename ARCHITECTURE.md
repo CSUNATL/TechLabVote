@@ -171,7 +171,7 @@ Public results are served without a session. The handler returns only the issue 
 
 Pages, chosen for the fewest clicks for voters (owner's decision, 2026-12-21):
 
-- `/u/`, where every login ends: the voting page if the current issue is open and the visitor is on its voter list, administrators included. It shows only the question and the voting form, never administration. Otherwise administrators are sent to `/u/admin`, and everyone else sees that nothing is open for them, with a link to results.
+- `/u/`, where every login ends: the voting page if the current issue is open and the visitor is on its voter list, administrators included. It shows only the question and the voting form, never administration. If the voter has obtained their credential but this browser lacks the ballot key, the options are hidden and the page says "A vote has already been recorded for you. Restore your ballot key file to see or change your vote." The server knows only that the credential was issued, never whether a ballot followed; the page asks it about the logged-in voter alone. Otherwise administrators are sent to `/u/admin`, and everyone else sees that nothing is open for them, with a link to results.
 - The menu shows the version, Results, Logout, and the visitor's address (so that people sharing a computer see whose ballot the browser uses); Admin for administrators; Manage for managers of the current issue.
 - `/u/admin`: the current issue with a link to manage it, or the form for a new one; links to site users and the audit log; past issues.
 - `/u/issues/{id}`: managing one issue, for its managers and administrators only.

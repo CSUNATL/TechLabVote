@@ -4,6 +4,9 @@ import { castVote, exportBallot, findBallot, forgetBallot, importBallot } from "
 
 const panel = document.getElementById("voting");
 const { issue, voter, token } = panel.dataset;
+// hasCredential tells whether this voter has voted, from this browser or another.
+// It becomes true with the first vote cast on this page.
+let hasCredential = panel.dataset.hasCredential === "true";
 const status = document.getElementById("voting-status");
 const voteForm = document.getElementById("vote-form");
 const saveForm = document.getElementById("save-form");
@@ -16,13 +19,25 @@ const buttons = panel.querySelectorAll("button");
 const howToChange = "You can change it until voting closes from this browser or if you restore the ballot key file.";
 
 // showBallot brings the page in line with the ballot stored in this browser.
+//
+// A voter who has voted but whose ballot key is not here sees no options: a vote
+// from this browser would need a second credential, which the server refuses. A
+// browser holding an unfinished first vote still shows them, since repeating it
+// completes it.
 async function showBallot() {
   const ballot = await findBallot(issue, voter);
   const hasBallot = ballot !== null && ballot.credential !== undefined;
+  const hasUnfinishedVote = ballot !== null && !hasBallot;
+  hasCredential ||= hasBallot;
+  const mustRestore = hasCredential && !hasBallot && !hasUnfinishedVote;
+  voteForm.hidden = mustRestore;
   saveForm.hidden = !hasBallot;
   forgetButton.hidden = !hasBallot;
   restoreForm.hidden = hasBallot;
   markCurrentVote(hasBallot ? ballot.option : null);
+  if (mustRestore) {
+    return "A vote has already been recorded for you. Restore your ballot key file to see or change your vote.";
+  }
   if (!hasBallot) {
     return `Choose an option and submit your vote. ${howToChange}`;
   }

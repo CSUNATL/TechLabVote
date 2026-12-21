@@ -32,6 +32,10 @@ type voteContent struct {
 	Issue issue.Issue
 	// Options are in a new random order each time (ISS-16).
 	Options []votingOption
+	// HasCredential tells whether the voter has obtained their credential, which
+	// happens with their first vote. Without the ballot key it belongs to, the page
+	// then offers only to restore the key file.
+	HasCredential bool
 }
 
 // showHome is where every login ends, so that voters need no further click. A
@@ -47,8 +51,7 @@ func (site *site) showHome(response http.ResponseWriter, request *http.Request, 
 
 	current, exists := site.currentIssue()
 	if exists && current.State == issue.StateOpen && visitor.MayVote(current.MembershipOf(visitor.Email)) {
-		content := voteContent{Issue: current, Options: shuffled(current.Options)}
-		site.show(response, http.StatusOK, pageVote, pageData{Title: "Vote", Visitor: &visitor, Content: content})
+		site.showVote(response, visitor, current)
 		return
 	}
 	if visitor.MayAdministerSite() {
@@ -56,6 +59,21 @@ func (site *site) showHome(response http.ResponseWriter, request *http.Request, 
 		return
 	}
 	site.show(response, http.StatusOK, pageNothingOpen, pageData{Title: "No voting open", Visitor: &visitor})
+}
+
+// showVote shows the voting page for the open issue.
+func (site *site) showVote(response http.ResponseWriter, visitor visitor, open issue.Issue) {
+	hasCredential, err := site.Credentials.HasIssued(open.ID, visitor.Email)
+	if err != nil {
+		// Guessing could lead the page to make a second ballot key, which the
+		// server would refuse.
+		site.logger.Error("issuance record could not be read", "reason", err)
+		site.showMessage(response, http.StatusInternalServerError, &visitor, "Vote",
+			"The server could not load your ballot. Please try again later.")
+		return
+	}
+	content := voteContent{Issue: open, Options: shuffled(open.Options), HasCredential: hasCredential}
+	site.show(response, http.StatusOK, pageVote, pageData{Title: "Vote", Visitor: &visitor, Content: content})
 }
 
 // adminContent is what the administration page shows.

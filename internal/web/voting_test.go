@@ -50,6 +50,7 @@ func TestVoterObtainsOneCredential(t *testing.T) {
 	admin.mustPost("/u/issues/1/open", nil)
 	voter := site.logIn(t, bob)
 	publicKey := site.fetchSigningKey(t)
+	expectContains(t, voter.get("/u/"), `data-has-credential="false"`)
 
 	blinding, err := blind.Blind(publicKey, []byte("ballot key"))
 	must(t, err)
@@ -60,6 +61,8 @@ func TestVoterObtainsOneCredential(t *testing.T) {
 	credential, err := blind.Unblind(publicKey, []byte("ballot key"), blinding.Secret, blindSignature)
 	must(t, err)
 	must(t, blind.Verify(publicKey, []byte("ballot key"), credential))
+
+	expectContains(t, voter.get("/u/"), `data-has-credential="true"`)
 
 	another, err := blind.Blind(publicKey, []byte("another key"))
 	must(t, err)
