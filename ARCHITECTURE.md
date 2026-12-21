@@ -44,7 +44,7 @@ The session cookie is scoped with `Path=/u`, so the browser does not send it to 
 
 These are stated so nobody over-trusts the system.
 
-1. **Served JavaScript.** The server delivers the code that generates and holds the voter's secret. A malicious operator can serve code that leaks it. Mitigations: assets embedded in the binary, strict Content-Security-Policy, no third-party origins, published asset hashes. This is inherent to any web-delivered cryptography.
+1. **Served JavaScript.** The server delivers the code that generates and holds the voter's secret. A malicious operator can serve code that leaks it. Mitigations: assets embedded in the binary, strict Content-Security-Policy, no third-party origins, published asset hashes. This is inherent to any web-delivered cryptography. The version shown on every page (DEP-5) is the program's own statement: it helps people review the code an honest operator runs, but a malicious operator can display any version.
 2. **Timing and address correlation.** Credential issuance (authenticated) and ballot submission (anonymous) come from the same browser, usually the same address and often the same TLS connection, and for a first vote they happen seconds apart (ANON-13). An operator who captures traffic can correlate them. The audited binary keeps no access log and never records addresses, but that is policy, not cryptography. A voter needing protection against this must submit from a different network path (for example Tor Browser, after restoring their ballot key file there).
 3. **Ballot stuffing.** The server holds the per-issue signing key, so a malicious operator can mint credentials and add ballots. The design guarantees anonymity against the operator, not tally integrity against the operator. A sanity check (ballots ≤ credentials issued ≤ voters) is enforced, but the operator controls all three numbers.
 
@@ -242,6 +242,7 @@ internal/credential/  blind-signature issuance
 internal/ballot/      ballot verification, storage, tally
 internal/audit/       hash-chained audit log
 internal/backup/      consistent copy of the data directory, omitting open-issue ballot data
+internal/version/     identifies the running code
 internal/serving/     HTTPS and HTTP listeners, certificates
 internal/web/         HTTP handlers, split into authenticated and anonymous
 cmd/blindwasm/        WebAssembly wrapper around the blind-signature library (browser build)

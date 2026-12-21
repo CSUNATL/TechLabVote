@@ -2,6 +2,7 @@
 * { box-sizing: border-box; }
 body { font: 1rem/1.5 system-ui, sans-serif; max-width: 52rem; margin: 0 auto; padding: 0 1rem 3rem; }
 header { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; border-bottom: 1px solid var(--line); padding: .75rem 0; }
+.version { font-size: .85rem; }
 header .who { margin-left: auto; }
 h1 { line-height: 1.2; }
 a { color: var(--accent); }

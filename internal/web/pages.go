@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"vote.techlab.csun.edu/votingapp/internal/roles"
+	"vote.techlab.csun.edu/votingapp/internal/version"
 )
 
 // Names of the page templates, without the ".html" ending.
@@ -29,6 +30,9 @@ type visitor struct {
 // pageData is what every template receives.
 type pageData struct {
 	Title string
+	// Version identifies the running code. It is filled in by show, so that no page
+	// can omit it.
+	Version version.Version
 	// Visitor is nil on pages shown without logging in.
 	Visitor *visitor
 	// Content depends on the page.
@@ -55,6 +59,7 @@ func loadPages(files fs.FS) (pageSet, error) {
 // show sends a page. It is completed in memory first, so that a failure cannot
 // leave the browser with half a page.
 func (site *site) show(response http.ResponseWriter, status int, name string, data pageData) {
+	data.Version = version.Current()
 	var page bytes.Buffer
 	if err := site.pages[name].ExecuteTemplate(&page, "layout.html", data); err != nil {
 		site.logger.Error("page could not be rendered", "page", name, "reason", err)

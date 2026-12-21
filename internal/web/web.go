@@ -51,8 +51,13 @@ func New(parts Parts) (http.Handler, error) {
 	}
 	site := &site{Parts: parts, logger: parts.Logger, pages: pages}
 
+	parts.Login.ShowMessage = func(response http.ResponseWriter, status int, title, message string) {
+		site.showMessage(response, status, nil, title, message)
+	}
+
 	routes := http.NewServeMux()
 	routes.HandleFunc("GET /{$}", site.showStart)
+	routes.HandleFunc("/", site.showNotFound)
 	routes.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	routes.HandleFunc("GET "+auth.LoginPath, parts.Login.BeginLogin)
 	routes.HandleFunc("GET "+auth.CallbackPath, parts.Login.CompleteLogin)
@@ -64,6 +69,7 @@ func New(parts Parts) (http.Handler, error) {
 // memberRoutes returns the addresses that need a login.
 func (site *site) memberRoutes() http.Handler {
 	routes := http.NewServeMux()
+	routes.HandleFunc("/u/", site.showNotFound)
 	routes.HandleFunc("POST /u/logout", site.Login.Logout)
 	routes.Handle("GET "+auth.HomePath+"{$}", site.forMembers(site.showHome))
 
@@ -94,4 +100,9 @@ func (site *site) memberRoutes() http.Handler {
 // showStart shows the page for people who have not logged in.
 func (site *site) showStart(response http.ResponseWriter, _ *http.Request) {
 	site.show(response, http.StatusOK, pageStart, pageData{Title: "Welcome"})
+}
+
+// showNotFound answers requests for addresses that do not exist.
+func (site *site) showNotFound(response http.ResponseWriter, _ *http.Request) {
+	site.showMessage(response, http.StatusNotFound, nil, "Page not found", "There is no page at this address.")
 }

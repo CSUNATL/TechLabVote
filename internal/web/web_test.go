@@ -372,3 +372,28 @@ func TestPanicIsLoggedWithoutAddress(t *testing.T) {
 		t.Error("the log contains the client's address")
 	}
 }
+
+// TestEveryPageShowsVersion includes refusals and errors, whichever package they
+// come from.
+func TestEveryPageShowsVersion(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	site.createIssue(t, admin)
+	pages := map[string]result{
+		"start":           site.newBrowser(t).get("/"),
+		"not found":       site.newBrowser(t).get("/nonexistent"),
+		"refused login":   site.newBrowser(t).get(auth.CallbackPath),
+		"home":            admin.get("/u/"),
+		"users":           admin.get("/u/users"),
+		"audit":           admin.get("/u/audit"),
+		"issue":           admin.get("/u/issues/1"),
+		"member 404":      admin.get("/u/nonexistent"),
+		"refused change":  admin.post("/u/issues/1/close", nil),
+		"stranger's page": site.logIn(t, stranger).get("/u/"),
+	}
+	for name, page := range pages {
+		if !strings.Contains(page.body, `class="version"`) || !strings.Contains(page.body, "https://github.com/CSUNATL/TechLabVote") {
+			t.Errorf("%s (status %d) does not show the version: %s", name, page.status, page.body)
+		}
+	}
+}

@@ -43,6 +43,9 @@ type Authenticator struct {
 	sessions *sessionTable
 	// loggedOutURL is the full address of LoggedOutPath, for Keycloak's use.
 	loggedOutURL string
+	// ShowMessage sends a page with a title and one sentence. It is plain text
+	// unless replaced, which must happen before the first request.
+	ShowMessage func(response http.ResponseWriter, status int, title, message string)
 	// logger receives reasons for failed logins, never identities or addresses.
 	logger *slog.Logger
 }
@@ -55,8 +58,14 @@ func New(settings config.OIDCConfig, publicHostname string, logger *slog.Logger)
 		keycloak:     newKeycloakClient(settings, siteURL+CallbackPath),
 		sessions:     newSessionTable(),
 		loggedOutURL: siteURL + LoggedOutPath,
+		ShowMessage:  showPlainMessage,
 		logger:       logger,
 	}
+}
+
+// showPlainMessage is the ShowMessage used when no page design is available.
+func showPlainMessage(response http.ResponseWriter, status int, title, message string) {
+	http.Error(response, title+". "+message, status)
 }
 
 // BeginLogin handles LoginPath by sending the browser to Keycloak.
@@ -65,12 +74,12 @@ func (authenticator *Authenticator) BeginLogin(response http.ResponseWriter, req
 	loginURL, err := authenticator.keycloak.loginURL(attempt)
 	if err != nil {
 		authenticator.logger.Error("login could not begin", "reason", err)
-		http.Error(response, "The login service is unavailable. Please try again shortly.", http.StatusServiceUnavailable)
+		authenticator.ShowMessage(response, http.StatusServiceUnavailable, "Login unavailable", "The login service cannot be reached. Please try again shortly.")
 		return
 	}
 	if err := setLoginCookie(response, attempt); err != nil {
 		authenticator.logger.Error("login could not begin", "reason", err)
-		http.Error(response, "Login failed.", http.StatusInternalServerError)
+		authenticator.ShowMessage(response, http.StatusInternalServerError, "Login failed", "Something went wrong. Please try again.")
 		return
 	}
 	http.Redirect(response, request, loginURL, http.StatusSeeOther)
@@ -111,7 +120,7 @@ func (authenticator *Authenticator) CompleteLogin(response http.ResponseWriter, 
 // refuseLogin logs why a login failed and shows the person a general message.
 func (authenticator *Authenticator) refuseLogin(response http.ResponseWriter, reason string) {
 	authenticator.logger.Warn("login refused", "reason", reason)
-	http.Error(response, "Login was not completed. Please return to the site and log in again.", http.StatusForbidden)
+	authenticator.ShowMessage(response, http.StatusForbidden, "Login not completed", "Please return to the start page and log in again.")
 }
 
 // Logout ends the current session and then the person's login at Keycloak, so that
@@ -130,8 +139,8 @@ func (authenticator *Authenticator) Logout(response http.ResponseWriter, request
 	logoutURL, err := authenticator.keycloak.logoutURL(idToken, authenticator.loggedOutURL)
 	if err != nil {
 		authenticator.logger.Error("login at Keycloak could not be ended", "reason", err)
-		http.Error(response, "You are logged out of this site, but not of the login service. "+
-			"On a shared computer, close the browser completely.", http.StatusServiceUnavailable)
+		authenticator.ShowMessage(response, http.StatusServiceUnavailable, "Partly logged out",
+			"You are logged out of this site, but not of the login service. On a shared computer, close the browser completely.")
 		return
 	}
 	leaveTo(response, logoutURL)
@@ -154,11 +163,11 @@ func (authenticator *Authenticator) RequireSession(next http.Handler) http.Handl
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		session, found := authenticator.currentSession(request)
 		if !found {
-			askToLogIn(response, request)
+			authenticator.askToLogIn(response, request)
 			return
 		}
 		if !isReadOnly(request) && !session.acceptsToken(submittedToken(request)) {
-			http.Error(response, "This page is out of date. Please reload it and try again.", http.StatusForbidden)
+			authenticator.ShowMessage(response, http.StatusForbidden, "Page out of date", "Please go back, reload the page, and try again.")
 			return
 		}
 		next.ServeHTTP(response, request.WithContext(withSession(request.Context(), session)))
@@ -176,12 +185,12 @@ func (authenticator *Authenticator) currentSession(request *http.Request) (Sessi
 
 // askToLogIn redirects a page view to the login. Other requests are refused
 // instead, because what they were submitting would be lost in a redirect.
-func askToLogIn(response http.ResponseWriter, request *http.Request) {
+func (authenticator *Authenticator) askToLogIn(response http.ResponseWriter, request *http.Request) {
 	if isReadOnly(request) {
 		http.Redirect(response, request, LoginPath, http.StatusSeeOther)
 		return
 	}
-	http.Error(response, "Your session has ended. Please log in again.", http.StatusUnauthorized)
+	authenticator.ShowMessage(response, http.StatusUnauthorized, "Session ended", "Nothing was changed. Please log in again.")
 }
 
 // isReadOnly reports whether the request's method is one that must not change

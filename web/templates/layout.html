@@ -9,6 +9,7 @@
 <body>
 <header>
 <strong>TechLab Vote</strong>
+<span class="version">Version: <a href="{{.Version.SourceURL}}">{{.Version}}</a></span>
 {{with .Visitor}}
 {{if .SiteUser}}<a href="/u/">Issues</a>{{end}}
 {{if .MayAdministerSite}}<a href="/u/users">Site users</a> <a href="/u/audit">Audit log</a>{{end}}

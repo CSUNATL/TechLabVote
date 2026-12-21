@@ -118,6 +118,8 @@ All roles are subsets of the site user list.
 | DEP-1 [D] | The Go binary terminates TLS itself. There is no reverse proxy. |
 | DEP-2 [D] | The service answers at `vote.techlab.csun.edu`. |
 | DEP-3 [D] | Certificates are obtained automatically through ACME (Let's Encrypt), with a `.env` option to use certificate files instead. |
+| DEP-4 [D] | The source code is public at `https://github.com/CSUNATL/TechLabVote`, so that voters can review it. |
+| DEP-5 [D] | The header of every page shows the branch and commit of the running code, linked to that code. Only code already on GitHub can be installed. |
 
 ## 9. Audit
 
