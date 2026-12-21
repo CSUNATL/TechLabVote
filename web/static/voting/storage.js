@@ -8,7 +8,9 @@
 //   blindedKey, secret      present until the credential has been received
 //   credential              present afterwards
 //   counter                 the counter of the last accepted vote, or 0
-//   option                  the position of the option last voted for, or null
+//
+// The option voted for is deliberately not stored: it would stay readable on a
+// shared computer after voting closes. The server is asked for it instead (ANON-9).
 
 // storageName returns the name under which a ballot is stored. It depends on the
 // voter, so that people sharing a computer do not use each other's ballots. It is a
@@ -23,7 +25,13 @@ async function storageName(issue, voter) {
 // loadBallot returns the stored ballot, or null if there is none.
 export async function loadBallot(issue, voter) {
   const text = localStorage.getItem(await storageName(issue, voter));
-  return text === null ? null : JSON.parse(text);
+  if (text === null) {
+    return null;
+  }
+  // Earlier versions stored the option. It is dropped here and so disappears when
+  // the ballot is next saved.
+  const { option, ...ballot } = JSON.parse(text);
+  return ballot;
 }
 
 // saveBallot stores the ballot and throws if the browser did not keep it.

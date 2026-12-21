@@ -72,8 +72,8 @@ func assemble(settings config.Config, dataStore *store.Store, logger *slog.Logge
 	// The directory and the registry need each other. The function refers to the
 	// variable, which is set below before anything can call the function.
 	var issues *issue.Registry
-	isActiveVoter := func(emailAddress string) (bool, error) { return issues.IsActiveVoter(emailAddress) }
-	directory, err := roles.OpenDirectory(dataStore, auditLog, settings.RootAdminEmail, isActiveVoter)
+	activeMembership := func(emailAddress string) roles.Membership { return issues.ActiveMembership(emailAddress) }
+	directory, err := roles.OpenDirectory(dataStore, auditLog, settings.RootAdminEmail, activeMembership)
 	if err != nil {
 		return nil, err
 	}

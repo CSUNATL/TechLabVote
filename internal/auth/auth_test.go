@@ -43,7 +43,7 @@ func newTestSite(t *testing.T) *testSite {
 
 	routes.HandleFunc("GET "+LoginPath, site.authenticator.BeginLogin)
 	routes.HandleFunc("GET "+CallbackPath, site.authenticator.CompleteLogin)
-	routes.Handle("POST /u/logout", site.authenticator.RequireSession(http.HandlerFunc(site.authenticator.Logout)))
+	routes.Handle("POST /u/logout", http.HandlerFunc(site.authenticator.Logout))
 	routes.Handle(HomePath, site.authenticator.RequireSession(http.HandlerFunc(showEmail)))
 
 	site.browser = site.server.Client()
@@ -301,6 +301,44 @@ func TestLogoutEndsSession(t *testing.T) {
 	}
 	if remaining := len(site.authenticator.sessions.sessions); remaining != 0 {
 		t.Errorf("%d sessions remain on the server", remaining)
+	}
+}
+
+// TestLogoutWithExpiredSessionStillLeadsToKeycloak checks that a login at Keycloak
+// that outlives the session here can still be ended.
+func TestLogoutWithExpiredSessionStillLeadsToKeycloak(t *testing.T) {
+	site := newTestSite(t)
+	site.beginLogin(t)
+	site.finishLogin(t)
+	token := site.currentToken(t)
+	site.authenticator.sessions.now = func() time.Time { return time.Now().Add(sessionIdleLimit) }
+
+	response := site.postForm(t, "/u/logout", url.Values{AntiForgeryField: {token}})
+	destination, err := url.Parse(strings.TrimPrefix(response.Header.Get("Refresh"), "0; url="))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if address := "https://" + destination.Host + destination.Path; address != site.keycloak.Server.URL+"/logout" {
+		t.Errorf("logout led to %s, not to Keycloak", address)
+	}
+	query := destination.Query()
+	if query.Has("id_token_hint") || query.Get("client_id") != keycloaktest.ClientID {
+		t.Errorf("Keycloak was sent %v", query)
+	}
+	site.expectLoggedOut(t)
+}
+
+// TestLogoutOfLiveSessionRequiresToken checks that another site cannot log a
+// person out.
+func TestLogoutOfLiveSessionRequiresToken(t *testing.T) {
+	site := newTestSite(t)
+	site.beginLogin(t)
+	site.finishLogin(t)
+	if response := site.postForm(t, "/u/logout", nil); response.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %s", response.Status)
+	}
+	if remaining := len(site.authenticator.sessions.sessions); remaining != 1 {
+		t.Errorf("%d sessions on the server", remaining)
 	}
 }
 

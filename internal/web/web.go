@@ -21,6 +21,10 @@ import (
 // of tens of thousands of addresses.
 const maximumRequestBytes = 1 << 20
 
+// maximumAnonymousRequestBytes limits requests that need no login. The largest, a
+// ballot, takes about one kilobyte.
+const maximumAnonymousRequestBytes = 8 << 10
+
 // Parts are the components the pages present.
 type Parts struct {
 	PublicHostname    string
@@ -40,8 +44,9 @@ type site struct {
 	Parts
 	logger *slog.Logger
 	pages  pageSet
-	// keyRequests and ballotRequests limit the anonymous endpoints.
-	keyRequests, ballotRequests, lookupRequests *rateLimiter
+	// keyRequests and lookupRequests limit the anonymous endpoints other than the
+	// one for ballots; see ratelimit.go.
+	keyRequests, lookupRequests *rateLimiter
 	// challenges makes the fresh values that ballot lookups sign.
 	challenges *challengeMaker
 }
@@ -59,7 +64,6 @@ func New(parts Parts) (http.Handler, error) {
 	site := &site{
 		Parts: parts, logger: parts.Logger, pages: pages,
 		keyRequests:    newRateLimiter(keyRequestsPerMinute),
-		ballotRequests: newRateLimiter(ballotRequestsPerMinute),
 		lookupRequests: newRateLimiter(lookupRequestsPerMinute),
 		challenges:     newChallengeMaker(),
 	}
@@ -77,9 +81,10 @@ func New(parts Parts) (http.Handler, error) {
 	routes.HandleFunc("GET "+auth.LoginPath, parts.Login.BeginLogin)
 	routes.HandleFunc("GET "+auth.CallbackPath, parts.Login.CompleteLogin)
 	routes.HandleFunc("GET /anon/issues/{id}/key", anonymousOnly(site.rateLimited(site.keyRequests, site.showSigningKey)))
-	routes.HandleFunc("POST /anon/issues/{id}/ballot", anonymousOnly(site.rateLimited(site.ballotRequests, site.castBallot)))
+	routes.HandleFunc("POST /anon/issues/{id}/ballot", anonymousOnly(site.castBallot))
 	routes.HandleFunc("GET /anon/issues/{id}/challenge", anonymousOnly(site.rateLimited(site.lookupRequests, site.giveChallenge)))
 	routes.HandleFunc("POST /anon/issues/{id}/ballot/lookup", anonymousOnly(site.rateLimited(site.lookupRequests, site.lookUpBallot)))
+	routes.HandleFunc("POST /u/logout", parts.Login.Logout)
 	routes.Handle("/u/", parts.Login.RequireSession(site.memberRoutes()))
 
 	return site.recoverFromPanic(withSecurityHeaders(http.MaxBytesHandler(routes, maximumRequestBytes))), nil
@@ -89,7 +94,6 @@ func New(parts Parts) (http.Handler, error) {
 func (site *site) memberRoutes() http.Handler {
 	routes := http.NewServeMux()
 	routes.HandleFunc("/u/", site.showNotFound)
-	routes.HandleFunc("POST /u/logout", site.Login.Logout)
 	routes.Handle("GET "+auth.HomePath+"{$}", site.forMembers(site.showHome))
 
 	routes.Handle("GET "+adminPath, site.forMembers(site.showAdmin))

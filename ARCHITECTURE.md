@@ -28,7 +28,8 @@ The session cookie is scoped with `Path=/u`, so the browser does not send it to 
 | Disk holder | Has every data file and the `.env` keys | Cannot link ballots to voters from the current files. May be able to if old versions of the files can be recovered from the disk. Learns who was issued a credential (section 2.1). |
 | Honest-but-curious operator | Runs the audited binary, reads its files and logs | Same as disk holder. |
 | Malicious operator | Modifies the binary, the served JavaScript, or captures network traffic | **Not fully defended.** See 2.2. |
-| Network observer | Sees TLS traffic metadata | Sees that a client talked to the server; cannot see content. |
+| Identity provider administrator | Administers Keycloak realm `lab` or campus login | **Not defended.** Identity is whatever address the realm reports (AUTH-3), so they can log in as anyone, root administrator included, cast the vote of a voter who has not voted, and learn whether a voter has. They cannot learn how anyone voted. The realm must not let people choose or edit their own address. |
+| Network observer | Sees TLS traffic metadata | Sees that a client talked to the server; cannot see content. Campus network logs and Keycloak's login events therefore record who visited and when. |
 | Coercer | Demands proof of how someone voted | The holder of the ballot access key can look up the ballot's current option (ANON-9), so a voter can show a coercer their vote at that moment. The voter can change it afterwards, until voting closes, and the coercer cannot tell. A coercer who obtains the ballot access key file can overwrite the vote while the issue is open, with or without the lookup. |
 
 ### 2.1 Residual leakage with an honest server
@@ -39,14 +40,15 @@ The session cookie is scoped with `Path=/u`, so the browser does not send it to 
 - **Copies taken over time.** Two copies of the data taken at different moments while an issue is open (backups, filesystem snapshots, virtual-machine snapshots) can be compared by anyone who also holds the `.env` key. If they differ by one new issuance entry and one new ballot, that voter is linked to that ballot. Blind signatures protect a single copy of the data, not a sequence of copies. Mitigations (STOR-7, STOR-8): the backup subcommand omits an open issue's issuance record and ballots, and the operator takes no host snapshots while an issue is open. The second is an operating rule the software cannot enforce.
 - **Old versions on the disk.** Every change writes a new version of the issuance or ballot file, and the old version is not erased. The server is a container on ZFS, which never overwrites in place, so old versions can remain until their space is reused, even without snapshots. Someone who recovers them and holds the `.env` key can compare them exactly as in the previous point. `.env` is on the same storage, so the encryption is no obstacle to someone holding the whole disk. Keeping this data only in memory would close the gap but lose the votes at every restart; the owner chose on 2026-12-21 that votes must survive (STOR-10). Mitigations are operational: encrypt the container host's disks with a key not stored on them, limit who can administer that host, take no snapshots while an issue is open, and destroy or wipe retired disks.
 - **File modification time** of the ballot file shows when the most recent ballot arrived, not whose it was.
+- **File size** of the issuance record and the ballot file shows the turnout to anyone who can list the data directory, even without the `.env` key. Only the service account and root can.
 
 ### 2.2 Limits that blind signatures do not remove
 
 These are stated so nobody over-trusts the system.
 
-1. **Served JavaScript.** The server delivers the code that generates and holds the voter's secret. A malicious operator can serve code that leaks it. Mitigations: assets embedded in the binary, strict Content-Security-Policy, no third-party origins, published asset hashes. This is inherent to any web-delivered cryptography. The version shown on every page (DEP-5) is the program's own statement: it helps people review the code an honest operator runs, but a malicious operator can display any version.
+1. **Served JavaScript.** The server delivers the code that generates and holds the voter's secret. A malicious operator can serve code that leaks it. Mitigations: assets embedded in the binary, strict Content-Security-Policy, no third-party origins, public source from which anyone can rebuild the served files and compare them (section 3.1). This is inherent to any web-delivered cryptography. The version shown on every page (DEP-5) is the program's own statement: it helps people review the code an honest operator runs, but a malicious operator can display any version.
 2. **Timing and address correlation.** Credential issuance (authenticated) and ballot submission (anonymous) come from the same browser, usually the same address and often the same TLS connection, and every ballot follows a page view by the logged-in voter, seconds apart. An operator who captures traffic can correlate them. A random delay before sending was tried and removed at the owner's decision (2026-12-21): voters found it annoying and unexpected, and it helps only when other ballots arrive in the same window. The audited binary keeps no access log and never records addresses, but that is policy, not cryptography. A voter needing protection against this must submit from a different network path (for example Tor Browser, after restoring their ballot access key file there).
-3. **Ballot stuffing.** The server holds the per-issue signing key, so a malicious operator can mint credentials and add ballots. The design guarantees anonymity against the operator, not tally integrity against the operator. A sanity check (ballots ≤ credentials issued ≤ voters) is enforced, but the operator controls all three numbers.
+3. **Ballot stuffing.** The server holds the per-issue signing key, so a malicious operator can mint credentials and add ballots. The design guarantees anonymity against the operator, not tally integrity against the operator. A sanity check (ballots ≤ credentials issued ≤ voters) is enforced, but the operator controls all three numbers. If the check ever fails, the issue cannot be closed, and so neither archived nor followed by another. That can only result from tampering or a fault such as a partly restored data directory, so there is deliberately no way around it in the application; the operator must investigate, and then set the data directory aside and hold the vote again.
 
 ---
 
@@ -61,7 +63,7 @@ These are stated so nobody over-trusts the system.
 | Ballot identifier | SHA-256 of the ballot public key (SPKI encoding) | Used only as the storage key for the ballot. Not shown to the voter. |
 | File encryption | AES-256-GCM | Section 6. |
 
-Server side: Go standard library plus a blind-RSA implementation (candidate: `github.com/cloudflare/circl/blindsign/blindrsa`; confirm its API and RFC 9474 conformance at build time). Client side: blinding and unblinding need big-integer arithmetic that WebCrypto does not expose. Per ANON-17 the browser runs the same established Go library as the server, compiled to WebAssembly, behind a thin wrapper exposing `blind`, `unblind`, and `verify`. No blind-signature arithmetic is written for this project. Both builds must pass the RFC 9474 test vectors. Confirmed on 2026-12-21 for `circl` v1.6.5: it passes the RFC 9474 vectors and compiles for `GOOS=js GOARCH=wasm`. The library cannot save its state between blinding and unblinding, so `internal/blind` records the random bytes it consumed and replays them; this record is the "blinding factor" stored in the browser. The module is built reproducibly and its hash published so the served file can be checked against source.
+Server side: Go standard library plus a blind-RSA implementation (candidate: `github.com/cloudflare/circl/blindsign/blindrsa`; confirm its API and RFC 9474 conformance at build time). Client side: blinding and unblinding need big-integer arithmetic that WebCrypto does not expose. Per ANON-17 the browser runs the same established Go library as the server, compiled to WebAssembly, behind a thin wrapper exposing `blind` and `unblind`, which also verifies the resulting credential. No blind-signature arithmetic is written for this project. Both builds must pass the RFC 9474 test vectors. Confirmed on 2026-12-21 for `circl` v1.6.5: it passes the RFC 9474 vectors and compiles for `GOOS=js GOARCH=wasm`. The library cannot save its state between blinding and unblinding, so `internal/blind` records the random bytes it consumed and replays them; this record is the "blinding factor" stored in the browser. The module is built reproducibly (`deploy/build.sh`), so anyone can build the published source at the commit shown on the site and compare the result with the served file. No list of hashes is published.
 
 ### 3.2 Keys and secrets
 
@@ -96,15 +98,17 @@ The browser posts to `/anon/issues/{id}/ballot` using `fetch` with `credentials:
 ballot public key
 credential            (issue key's signature over the ballot public key)
 option identifier
-counter               (integer; must exceed the stored counter for this ballot)
+counter               (integer; exactly one more than the stored counter, or 1)
 ballot signature      (ballot access key's signature over issue id, option identifier, counter)
 ```
 
-The server verifies the credential, verifies the ballot signature, checks the issue is `open`, checks the option exists, checks the counter increased, then stores or replaces the ballot access keyed by ballot identifier.
+The server verifies the credential, verifies the ballot signature, checks the issue is `open`, checks the option exists, checks that the counter directly follows the stored one, then stores or replaces the ballot, keyed by ballot identifier.
 
-- Changing a vote is the same request with a higher counter. Only the holder of the ballot private key can do it.
-- The counter stops an old signed request from being replayed to revert a vote. It is a per-ballot integer, not a global sequence, so it reveals nothing about ordering between voters.
-- The response is a bare accepted or rejected, with one exception: if the counter is too low, the answer includes the stored counter. Only the holder of the ballot access key can get that answer. It lets a voter continue after restoring a key file that is older than their last change. The browser records the chosen option in local storage, next to the ballot access key, so it can show the voter their current choice on a later visit. That display is the browser's own memory, not a confirmation from the server.
+- Changing a vote is the same request with the next counter. Only the holder of the ballot private key can do it.
+- The counter stops an old signed request from being replayed to revert a vote. Skipping ahead is refused, because a ballot given the highest possible counter could never be changed again, which would serve a coercer or a buyer of votes. It is a per-ballot integer, not a global sequence, so it reveals nothing about ordering between voters.
+- The response is a bare accepted or rejected, with one exception: if the counter does not directly follow the stored one, the answer includes the stored counter (0 if there is no ballot). Only the holder of the ballot access key can get that answer. It lets a voter continue after restoring a key file or voting from another browser.
+- One ballot can be changed at most 20 times a minute, since every version is written to disk. The counts are held in memory, with one time for all ballots and none for each.
+- The browser does not store the chosen option, which would stay readable on a shared computer after voting closes. It learns it through the lookup (section 3.5) at each visit.
 
 ### 3.5 Ballot lookup
 
@@ -122,13 +126,15 @@ Consequence of having no published ballot list (ANON-16): a voter can confirm th
 
 A JSON file downloaded by the voter containing: issue identifier, ballot access key pair, credential. Restoring it into another browser gives that browser full control of the ballot. It contains nothing that identifies the voter, nor the option chosen.
 
-In the browser, ballots are stored under a hash of the issue number and the voter's address, so that people sharing a computer do not use each other's ballots. Someone with access to that computer could test whether a given person's ballot is there and read it, so the page offers to remove it.
+In the browser, ballots are stored under a hash of the issue number and the voter's address, so that people sharing a computer do not use each other's ballots. Someone with access to that computer could test whether a given person's ballot access key is there and, while voting is open, look up and change that vote, so the page offers to remove the key.
+
+Safari deletes what a site has stored after seven days of browser use without a visit to that site. Voters who use it need their ballot access key file if voting stays open longer than that.
 
 - The file must be treated like a password: whoever holds it can change that vote.
 - The voter may set a passphrase on the file (ANON-15). The key is derived with PBKDF2-HMAC-SHA-256 (at least 600,000 iterations, random salt) and the contents encrypted with AES-256-GCM, both through the browser's native WebCrypto. The passphrase never leaves the browser and cannot be recovered if forgotten.
 - **If a voter loses both local storage and the file after voting, their vote stands but they cannot change it.** A replacement credential cannot be issued: issuing a second would allow two ballots.
 - A voter who has not yet voted has no credential, so nothing can be lost; they vote normally from any browser (ANON-13).
-- Remaining edge: the browser fails after the credential is issued but before the ballot is accepted. If local storage survives, pressing submit again resumes (issuance is idempotent). If local storage is also wiped in that interval, the voter is locked out of that issue. The interval is a few seconds.
+- Remaining edge: the browser fails after the credential is issued but before the ballot is accepted. If local storage survives, pressing submit again resumes (issuance is idempotent). If local storage is also wiped in that interval, the voter is locked out of that issue. The interval is normally a few seconds, but lasts until the voter submits again if the ballot was not accepted. During it, the page in another browser says that a vote was recorded, although only the credential was issued.
 
 ---
 
@@ -144,7 +150,7 @@ In the browser, ballots are stored under a hash of the issue number and the vote
 - Sessions are held in server memory, keyed by a random 256-bit identifier. A restart logs everyone out; nothing about sessions reaches disk. A session ends after 30 minutes idle or 8 hours in total.
 - Cookie: `__Secure-session`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/u`. `Lax` is required so the cookie survives the redirect back from Keycloak.
 - Every state-changing authenticated request carries a per-session anti-forgery token.
-- Logout ends this application's session, then the login at Keycloak (AUTH-8). `https://vote.techlab.csun.edu/` must be registered on the client as a valid post-logout redirect URI. Keycloak returns there with `state=logged-out`, which leads to a logged-out page instead of straight back to the login. Whether campus login also ends depends on the realm's `csun` identity provider settings.
+- Logout ends this application's session, then the login at Keycloak (AUTH-8). `https://vote.techlab.csun.edu/` must be registered on the client as a valid post-logout redirect URI. Keycloak returns there with `state=logged-out`, which leads to a logged-out page instead of straight back to the login. Whether campus login also ends depends on the realm's `csun` identity provider settings. If the session here has already expired, logging out still leads to Keycloak, without the ID token; Keycloak then asks the person to confirm.
 - The root admin is recognised by comparing the session email with `ROOT_ADMIN_EMAIL` on every authorisation check, so no data-file edit can demote them.
 
 ---
@@ -192,9 +198,10 @@ data/
   lock                               single-instance lock (flock)
   site/users.json.enc                email, administrator flag
   audit/audit.jsonl.enc              append-only, hash-chained
+  acme/                              certificate and account keys, not encrypted (section 7)
   issues/<issue-id>/                 numbered 1, 2, 3, … in order of creation
     issue.json.enc                   text, options, state, public flag, managers, voters, and counts unless open
-    signing-key.enc                  issue RSA private key; deleted at archive
+    signing-key.json.enc             issue RSA private key; deleted at archive
     issuance.json.enc                voter email → blinded value, blind signature; deleted at archive
     ballots.json.enc                 all ballots for the issue; deleted at archive
 ```
@@ -202,10 +209,10 @@ data/
 - **Encryption.** AES-256-GCM, key from `DATA_ENCRYPTION_KEY`, fresh random nonce on every write, file's relative path as associated data so one encrypted file cannot be substituted for another. Replacing a file with an older version of itself is not detected.
 - **What the key protects.** Backups and copied disks, provided `.env` is not stored with them. Anyone holding both has the plaintext; anonymity then rests on the blind signatures, which is why ANON-1 does not depend on this key.
 - **Ballots are one file per issue, not one file per ballot.** Per-ballot files would give each ballot a modification time. The file is rewritten whole on every change with entries sorted by ballot identifier, so file order carries no arrival order.
-- **No identity crosses between `issuance.json.enc` and `ballots.json.enc`.** No field, timestamp, or counter is shared. This is the central invariant and should have a dedicated test.
+- **No identity crosses between `issuance.json.enc` and `ballots.json.enc`.** No field, timestamp, or counter is shared. This is the central invariant; `expectRecordsShareNothing` in `internal/web/browser_test.go` tests it on real records.
 - **Writes.** Temporary file, fsync, rename, fsync directory. Directories `0700`, files `0600`. One mutex serialises all writes in process, plus `flock` on `data/lock` to stop a second instance.
-- **Archive.** Keeps the counts made at the last close, and deletes the signing key, issuance record, and ballots. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, and earlier backups keep the files until they expire (14 days).
-- **Backup.** A subcommand of the binary takes the store lock and writes a consistent copy of `DATA_DIR` to a given destination. It skips `issuance.json.enc` and `ballots.json.enc` of an issue in state `open`. Files are copied still encrypted.
+- **Archive.** Keeps the counts made at the last close, and deletes the signing key, issuance record, and ballots. The deletion is repeated at every program start for all archived and deleted issues, in case it failed. Deletion is best effort: a filesystem cannot guarantee erasure on SSDs, and earlier backups keep the files until they expire (14 days).
+- **Backup** (not built yet; `HANDOFF.md` section 10, step 11a). A subcommand of the binary takes the store lock and writes a consistent copy of `DATA_DIR` to a given destination. It skips `issuance.json.enc` and `ballots.json.enc` of an issue in state `open`, and `acme/`, whose keys are not encrypted. Files are copied still encrypted.
 - **Audit log.** Each record is encrypted separately and holds the hash of the previous record, so alteration, reordering, or removal of a record is detectable, except removal of the newest records or of the whole log. An action is recorded before it is carried out, and is abandoned if recording fails.
 
 ---
@@ -214,12 +221,12 @@ data/
 
 - TLS 1.3 minimum, served by the Go binary on 443. Port 80 serves only ACME challenges and a redirect.
 - Certificate from Let's Encrypt via `golang.org/x/crypto/acme/autocert`. The binary requests, installs, and renews it; no manual certificate handling. Certificate files named in `.env` remain as a fallback. Operator steps are in `HANDOFF.md` section 8.
-- The ACME account key and certificate private key are cached in `DATA_DIR/acme/` (`0700`).
+- The ACME account key and certificate private key are cached in `DATA_DIR/acme/` (`0700`), **not encrypted**. Whoever has them can pose as this site, so they must never be backed up; if lost, a new certificate is requested.
 - Binding 443 and 80 without root: systemd `AmbientCapabilities=CAP_NET_BIND_SERVICE`, service runs as a dedicated unprivileged user.
-- Headers: `Strict-Transport-Security`, `Content-Security-Policy` (`default-src 'self'`; `script-src 'self' 'wasm-unsafe-eval'`, which the WebAssembly module requires; no inline script), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `frame-ancestors 'none'`, `form-action 'self'` (logging out leaves by a page refresh, since a redirect after a form would be subject to this rule), `Cache-Control: no-store` on all dynamic responses.
+- Headers: `Strict-Transport-Security`, `Content-Security-Policy` (`default-src 'none'`; `script-src 'self' 'wasm-unsafe-eval'`, which the WebAssembly module requires; no inline script), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`, `Permissions-Policy` turning off unused browser features, `frame-ancestors 'none'`, `form-action 'self'` (logging out leaves by a page refresh, since a redirect after a form would be subject to this rule), `Cache-Control: no-store` on all dynamic responses.
 - Static assets are embedded with `go:embed`; nothing is loaded from another origin.
-- **No access log.** Application logs carry no client address and no entry for `/anon/` requests beyond aggregate error counts.
-- Rate limiting on `/anon/` is held in memory only and never written out. Each client address (IPv6: its /64) has a budget per minute: 120 key requests and 60 ballot requests, refilling steadily. An address is forgotten once its budget has refilled, at most a minute after its last request. Excess requests get 429 with `Retry-After: 60`. The budgets are generous because many voters may share one address behind campus address translation. An invalid credential is rejected before any disk access.
+- **No access log.** Application logs carry no client address and no entry for `/anon/` requests except when the server itself fails, and then only the reason.
+- Rate limiting on `/anon/` is held in memory only and never written out. Each client address (IPv6: its /64) has a budget per minute of 1200 key requests and 1200 lookup requests, refilling steadily. An address is forgotten once its budget has refilled, at most a minute after its last request. Excess requests get 429 with `Retry-After: 60`. The budgets are generous because a whole meeting may share one address behind campus address translation. Ballots have no budget per address, since one sender could use it up for everyone there: an invalid credential is rejected cheaply and before any disk access, and genuine ballots are limited one by one (section 3.4). Requests to `/anon/` may be at most 8 KiB.
 
 ---
 
@@ -257,7 +264,7 @@ internal/blind/       blind signatures; shared by server and browser
 internal/credential/  blind-signature issuance
 internal/ballot/      ballot verification, storage, tally
 internal/audit/       hash-chained audit log
-internal/backup/      consistent copy of the data directory, omitting open-issue ballot data
+internal/backup/      (not built yet) consistent copy of the data directory, omitting open-issue ballot data
 internal/version/     identifies the running code
 internal/serving/     HTTPS and HTTP listeners, certificates
 internal/web/         HTTP handlers, split into authenticated and anonymous

@@ -14,6 +14,10 @@ import (
 const contentSecurityPolicy = "default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; " +
 	"connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
+// permissionsPolicy turns off browser features that this site never uses, so that
+// no script on its pages could ask for them.
+const permissionsPolicy = "camera=(), display-capture=(), geolocation=(), microphone=(), payment=(), usb=()"
+
 // withSecurityHeaders adds the headers that restrict what browsers do with the
 // site's pages. Only static files may be kept by the browser, after checking that
 // they are current.
@@ -22,6 +26,10 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 		headers := response.Header()
 		headers.Set("Strict-Transport-Security", "max-age=31536000")
 		headers.Set("Content-Security-Policy", contentSecurityPolicy)
+		// Other sites can neither keep a hold on this site's windows nor load its files.
+		headers.Set("Cross-Origin-Opener-Policy", "same-origin")
+		headers.Set("Cross-Origin-Resource-Policy", "same-origin")
+		headers.Set("Permissions-Policy", permissionsPolicy)
 		headers.Set("Referrer-Policy", "no-referrer")
 		headers.Set("X-Content-Type-Options", "nosniff")
 		if strings.HasPrefix(request.URL.Path, "/static/") {

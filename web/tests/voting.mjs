@@ -58,12 +58,16 @@ const vote = (voter, option) => {
   currentVoter = voter;
   return voting.castVote(issue, voter.email, voter.token, option);
 };
-const optionOf = async (voter) => (await voting.findBallot(issue, voter.email))?.option;
+// The option that the server says the voter's ballot names.
+const optionOf = (voter) => voting.refreshBallot(issue, voter.email);
 
 // A first vote, resumed after each answer is lost in turn.
 assert.equal(await voting.findBallot(issue, first.email), null);
 loseAnswerFrom = "/credential";
 await assert.rejects(vote(first, 1), /answer lost/);
+// The browser also believes that it voted before, while the server holds no ballot.
+const [unfinishedName, unfinishedText] = [...storage][0];
+storage.set(unfinishedName, JSON.stringify({ ...JSON.parse(unfinishedText), counter: 7 }));
 loseAnswerFrom = "/ballot";
 await assert.rejects(vote(first, 1), /answer lost/);
 await vote(first, 1);
@@ -73,6 +77,12 @@ assert.equal(await optionOf(first), 1);
 const stored = await voting.findBallot(issue, first.email);
 assert.equal(stored.secret, undefined);
 assert.equal(stored.blindedKey, undefined);
+// Nor does it keep the option, also if an earlier version had stored it.
+assert.equal(stored.option, undefined);
+const [storedName, storedText] = [...storage][0];
+storage.set(storedName, JSON.stringify({ ...JSON.parse(storedText), option: 1 }));
+await optionOf(first);
+assert.ok(!storage.get(storedName).includes("option"));
 assert.ok(![...storage].flat().join().includes(first.email));
 
 // Key files, with and without a passphrase, reveal neither voter nor option.
@@ -98,6 +108,11 @@ assert.equal(storage.size, 0);
 await assert.rejects(voting.importBallot(issue, first.email, protectedFile, ""), /protected/);
 await assert.rejects(voting.importBallot(issue, first.email, protectedFile, "wrong"), /passphrase is wrong/);
 await assert.rejects(voting.importBallot(issue, first.email, "{}", ""), /not a ballot access key file/);
+// Damaged files are reported as such, whatever is missing.
+for (const contents of [undefined, null, "text", { ...JSON.parse(plainFile).contents, credential: undefined }]) {
+  const damagedFile = JSON.stringify({ ...JSON.parse(plainFile), contents });
+  await assert.rejects(voting.importBallot(issue, first.email, damagedFile, ""), /file is damaged/);
+}
 assert.equal(JSON.parse(plainFile).format, "TechLab Vote ballot access key");
 // A file saved before the format was renamed still restores.
 const olderFile = JSON.stringify({ ...JSON.parse(plainFile), format: "TechLab Vote ballot key" });
@@ -106,18 +121,25 @@ await voting.importBallot(issue, first.email, olderFile, "");
 storage = new Map();
 await assert.rejects(voting.importBallot("2", first.email, plainFile, ""), Error);
 await voting.importBallot(issue, first.email, protectedFile, "correct horse");
-assert.equal(await optionOf(first), null);
-await voting.refreshBallot(issue, first.email);
 assert.equal(await optionOf(first), 1, "a restored key learns its current vote");
 await vote(first, 2);
 await vote(first, 1);
 storage = originalStorage;
 const staleCounter = (await voting.findBallot(issue, first.email)).counter;
-await voting.refreshBallot(issue, first.email);
 assert.equal(await optionOf(first), 1, "a stale browser learns the vote changed elsewhere");
 assert.ok((await voting.findBallot(issue, first.email)).counter > staleCounter, "the newer counter is taken over");
 await vote(first, 2);
 assert.equal(await optionOf(first), 2);
+
+// A browser that believes in a newer version than the server holds, as after a loss
+// of data there, can still vote.
+const [aheadName, aheadText] = [...storage].find(([, text]) => JSON.parse(text).publicKey === stored.publicKey);
+storage.set(aheadName, JSON.stringify({ ...JSON.parse(aheadText), counter: 50 }));
+await vote(first, 2);
+assert.equal(await optionOf(first), 2);
+
+// The issue's signing key is fetched once, however often it is needed.
+assert.equal(anonymousRequests.filter((request) => request.includes("/issues/1/key")).length, 1);
 
 // Forgetting a ballot removes it.
 storage = new Map(originalStorage);

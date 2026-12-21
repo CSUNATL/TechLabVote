@@ -48,13 +48,22 @@ export async function readKeyFile(text, passphrase) {
   if (file.version !== formatVersion) {
     throw new Error("This ballot access key file has an unknown version.");
   }
-  if (!file.protected) {
-    return file.contents;
-  }
-  if (passphrase === "") {
+  if (file.protected && passphrase === "") {
     throw new Error("This ballot access key file is protected. Enter its passphrase.");
   }
-  return decrypt(file, passphrase);
+  const contents = file.protected ? await decrypt(file, passphrase) : file.contents;
+  if (!isComplete(contents)) {
+    throw new Error("This ballot access key file is damaged.");
+  }
+  return contents;
+}
+
+// isComplete reports whether a key file's contents have every field that
+// writeKeyFile gives them. Whether the values are right is checked by the caller.
+function isComplete(contents) {
+  const fields = ["issue", "signingKey", "privateKey", "publicKey", "credential"];
+  return typeof contents === "object" && contents !== null
+    && fields.every((field) => typeof contents[field] === "string");
 }
 
 async function encrypt(contents, passphrase) {

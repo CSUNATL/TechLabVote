@@ -5,7 +5,7 @@ Written 2026-12-21. Purpose: carry this project to `vote.techlab.csun.edu`, wher
 ## 1. Status
 
 - Building was authorised by the owner on 2026-12-21, starting with step 1 of section 10.
-- Built: `internal/config` (step 1), `internal/store` (step 2), `internal/audit` (step 3), `internal/auth` with `internal/email` (step 4), `internal/roles` (step 5), and `internal/issue` (step 6). `internal/blind` and `internal/credential` (step 7) issue anonymous credentials: opening an issue creates its signing key, and archiving deletes the key and the issuance record. The voting page (step 8: `web/static/voting`, `cmd/blindwasm`) and ballots and counting (step 9: `internal/ballot`, `internal/voting`) are built, and results are shown (step 10). `deploy/build.sh` builds the program including the WebAssembly part. Static files are served gzip-compressed to browsers that accept it. The test of the browser code needs Node.js and is skipped without it. Requests to `/anon/` are rate-limited per address. Navigation was simplified on 2026-12-21: see ARCHITECTURE section 5, "Pages". Still to do: the remaining checks of step 11, backup (11a), the remaining tests of step 12, and the independent review (13). The owner asked on 2026-12-21 for a site to try before voting is built, so the pages for login, users, issues, and the audit log (`internal/web`, `web/`), HTTPS (`internal/serving`), and the systemd service came next. Install or update with `deploy/install.sh`. Data entered before voting is finished is test data, to be wiped before real use.
+- Built: `internal/config` (step 1), `internal/store` (step 2), `internal/audit` (step 3), `internal/auth` with `internal/email` (step 4), `internal/roles` (step 5), and `internal/issue` (step 6). `internal/blind` and `internal/credential` (step 7) issue anonymous credentials: opening an issue creates its signing key, and archiving deletes the key and the issuance record. The voting page (step 8: `web/static/voting`, `cmd/blindwasm`) and ballots and counting (step 9: `internal/ballot`, `internal/voting`) are built, and results are shown (step 10). `deploy/build.sh` builds the program including the WebAssembly part. Static files are served gzip-compressed to browsers that accept it. The test of the browser code needs Node.js; `go test` skips it without Node.js, and `deploy/install.sh` refuses to install. Key and lookup requests to `/anon/` are rate-limited per address, and changes per ballot. A first security review by another AI model was worked through on 2026-12-21 (static review only; it does not replace step 13). Navigation was simplified on 2026-12-21: see ARCHITECTURE section 5, "Pages". Still to do: the remaining checks of step 11, backup (11a), and the independent review (13). The owner asked on 2026-12-21 for a site to try before voting is built, so the pages for login, users, issues, and the audit log (`internal/web`, `web/`), HTTPS (`internal/serving`), and the systemd service came next. Install or update with `deploy/install.sh`. Data entered before voting is finished is test data, to be wiped before real use.
 - Specification: `REQUIREMENTS.md` (what), `ARCHITECTURE.md` (how), and this file.
 - The directory is a git repository. Go 1.27.5 is installed in `/usr/local/go`.
 - Assistant session memory does not move with the directory. These files are the complete record.
@@ -20,12 +20,12 @@ Everything marked **[D]** in `REQUIREMENTS.md`. In brief:
 - Anonymity is cryptographic (blind signatures) and holds against the server operator and a disk holder. Client-side JavaScript is accepted.
 - Administrators and managers cannot see who has voted. Nobody sees a tally or turnout while voting is open.
 - Votes can be changed while open. The linking secret stays in the browser and can be downloaded, optionally passphrase-protected, and restored.
-- No receipts. The holder of a ballot access key can look up its current vote (ANON-9, decided by the owner on 2026-12-21).
+- No lasting receipts. The holder of a ballot access key can look up its current vote while voting is open (ANON-9, decided by the owner on 2026-12-21), but the vote can always still be changed.
 - Admin-defined issue text and choice text, frozen permanently once the issue is first opened.
 - Per-issue voter and manager lists, all subsets of the site user list.
 - One non-archived issue at a time.
 - Root admin from `.env` cannot be demoted. Other admins can be promoted and demoted, including self-demotion.
-- Voters can be added until the issue is first closed, never removed once voting has started. A site user cannot be removed while a voter on a non-archived issue.
+- Voters can be added until the issue is first closed, never removed once voting has started. A site user cannot be removed while a voter on, or a manager of, a non-archived issue.
 - Close, reopen, archive. Managers may archive their own issue. Archived issues and results are retained.
 - Results are counts only. The ballot list is never published.
 - Non-public results: voters, managers, and admins of that issue only. Public results: anyone, at `/results`, no login. The bare address leads straight to the login.
@@ -140,7 +140,7 @@ What the operator does:
 4. **`.env`.** Set `TLS_MODE=acme`, `PUBLIC_HOSTNAME=vote.techlab.csun.edu`, `ACME_CONTACT_EMAIL` to an address that should receive expiry warnings.
 5. **Test against staging first.** Set `ACME_DIRECTORY_URL=https://acme-staging-v02.api.letsencrypt.org/directory`, start the service, open the site. The browser will warn that the certificate is untrusted; that is expected and proves the mechanism works. Staging avoids Let's Encrypt's production rate limits while firewall problems are being sorted out.
 6. **Switch to production.** Stop the service, remove `ACME_DIRECTORY_URL`, delete `DATA_DIR/acme/`, start the service, open the site. The certificate should now be trusted.
-7. **Back up `DATA_DIR/acme/`** with the rest of the data. Losing it only means a new certificate is requested.
+7. **Never back up `DATA_DIR/acme/`.** Its keys are not encrypted, and whoever has them can pose as the site. Losing it only means a new certificate is requested.
 
 If the host cannot be made reachable from the internet, this method does not work. The alternatives are a DNS-based challenge (needs API access to the `csun.edu` DNS zone and a separate tool) or a certificate from campus IT, either one used with `TLS_MODE=files`.
 
@@ -149,9 +149,12 @@ If the host cannot be made reachable from the internet, this method does not wor
 | Item | Detail |
 |---|---|
 | Keycloak client | In realm `lab`: confidential client, standard flow enabled, valid redirect URI `https://vote.techlab.csun.edu/auth/callback`, `email` claim in the ID token, valid post-logout redirect URI `https://vote.techlab.csun.edu/`. Record the client identifier and secret for `.env`. |
+| Keycloak realm | To be checked before a real vote, since identity is the `email` claim alone: users cannot edit their address, neither in the account console nor in the "Review Profile" step of the first broker login; self-registration is off; every local account is accounted for; the `csun` provider's sync mode is "force"; impersonation is restricted. |
+| Container host | To be checked before a real vote: no snapshots, replication, or backups of this container's dataset while an issue is open (`ARCHITECTURE.md` section 2.1). |
 | Go toolchain | Current stable release. |
+| Node.js | Ubuntu package `nodejs`, only for testing the browser code before each installation. |
 | Service account | System user `votingapp`, no password or login shell. Owns `/etc/votingapp/.env` (`0600`) and `DATA_DIR`, `/var/lib/votingapp` (`0700`). Created 2026-12-21. |
-| Program file | `/usr/local/bin/votingapp`, owned by root so that a compromised service cannot replace its own code. Not installed yet. |
+| Program file | `/usr/local/bin/votingapp`, owned by root so that a compromised service cannot replace its own code. |
 | Service manager | systemd unit with `AmbientCapabilities=CAP_NET_BIND_SERVICE`. |
 | Secrets | Generate `DATA_ENCRYPTION_KEY` with `openssl rand -base64 32`. Store a copy off the host. |
 | Version control | `git init`; ignore `.env` and the data directory. |
@@ -171,8 +174,8 @@ Each step is testable alone. Progress is in section 1.
 9. `internal/ballot`: anonymous cast, change, tally.
 10. Results pages, public results without login, archive.
 11. TLS with Let's Encrypt, security headers, systemd unit.
-11a. Backup subcommand, with a test that an open issue's issuance record and ballots are omitted. To resolve first: the running service holds the store's exclusive lock, so a separate backup process cannot take it as the design assumes.
-12. Tests of the anonymity invariants: no shared field between issuance and ballot files, import-graph separation, `/anon/` rejects cookies, no client address in any log.
+11a. Backup subcommand, with a test that an open issue's issuance record and ballots are omitted. To resolve first: the running service holds the store's exclusive lock, so a separate backup process cannot take it as the design assumes. The backup must also omit the signing key of an open issue, and `acme/`: if the key were restored without the issuance record, every voter could obtain a second credential. A restored open issue must never resume; the vote is rerun as a new issue.
+12. Tests of the anonymity invariants: no shared field between issuance and ballot files, import-graph separation, `/anon/` rejects cookies, no client address in any log. Done.
 13. Independent security review before any real vote is held.
 
 ## 11. Verified during specification

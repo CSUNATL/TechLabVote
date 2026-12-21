@@ -24,8 +24,8 @@ type testSite struct {
 	path  string
 	store *store.Store
 	log   *audit.Log
-	// activeVoter is the one person counted as a voter on an unarchived issue.
-	activeVoter string
+	// active holds the roles people have on unarchived issues.
+	active map[string]Membership
 }
 
 // newTestSite returns a site on which nobody but the root administrator is known.
@@ -50,8 +50,8 @@ func (site *testSite) open(t *testing.T) {
 	if site.log, err = audit.Open(site.store); err != nil {
 		t.Fatal(err)
 	}
-	isActiveVoter := func(emailAddress string) (bool, error) { return emailAddress == site.activeVoter, nil }
-	if site.Directory, err = OpenDirectory(site.store, site.log, root, isActiveVoter); err != nil {
+	activeMembership := func(emailAddress string) Membership { return site.active[emailAddress] }
+	if site.Directory, err = OpenDirectory(site.store, site.log, root, activeMembership); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -176,10 +176,12 @@ func TestAdministratorsMayDemoteThemselves(t *testing.T) {
 	}
 }
 
-func TestActiveVoterCannotBeRemoved(t *testing.T) {
+func TestActiveVoterOrManagerCannotBeRemoved(t *testing.T) {
 	site := newTestSite(t)
 	site.mustAdd(t, alice, bob)
-	site.activeVoter = alice
+	site.active = map[string]Membership{alice: {Manager: true}}
+	expectError(t, "active manager", site.RemoveUser(root, alice), ErrActiveManager)
+	site.active = map[string]Membership{alice: {Voter: true}}
 	expectError(t, "active voter", site.RemoveUser(root, alice), ErrActiveVoter)
 	if err := site.RemoveUser(root, bob); err != nil {
 		t.Error(err)

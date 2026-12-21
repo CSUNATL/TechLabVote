@@ -30,16 +30,21 @@ const signatureLength = 64
 // ErrInvalid covers every ballot that is not genuine or not well formed.
 var ErrInvalid = errors.New("the ballot is not valid for this issue")
 
-// StaleCounterError means that a newer version of the same ballot is stored. It is
-// returned only for ballots signed by the owner's key. An owner who restored an
-// older key file learns from it how to continue.
+// ErrTooManyChanges refuses a ballot that was changed too often within a minute.
+var ErrTooManyChanges = errors.New("this ballot was changed too many times; please wait a minute and try again")
+
+// StaleCounterError means that a ballot does not directly follow the stored
+// version. It is returned only for ballots signed by the owner's key. An owner who
+// voted from another browser, or restored a key file, learns from it how to
+// continue.
 type StaleCounterError struct {
-	// Stored is the counter of the stored version. The next must be higher.
+	// Stored is the counter of the stored version, or 0 if there is none. The next
+	// version must have exactly the following number.
 	Stored uint64
 }
 
 func (stale StaleCounterError) Error() string {
-	return "a newer version of this ballot is already stored"
+	return "this ballot does not follow the version already stored"
 }
 
 // Submission is a ballot as sent by a voter's browser.
@@ -51,8 +56,8 @@ type Submission struct {
 	Credential []byte `json:"credential"`
 	// Option is the position of the chosen option, counting from 1.
 	Option int `json:"option"`
-	// Counter increases with every change, so that an old ballot cannot be sent
-	// again to undo a newer one.
+	// Counter is 1 for the first version and increases by exactly 1 with every
+	// change, so that an old ballot cannot be sent again to undo a newer one.
 	Counter uint64 `json:"counter"`
 	// Signature is the ballot access key's signature over signedText.
 	Signature []byte `json:"signature"`
@@ -71,19 +76,24 @@ type Box struct {
 	mutex sync.Mutex
 	// loaded holds, for each issue used since the program started, the ballots by
 	// identifier. It changes only after the store has.
-	loaded map[string]map[string]storedBallot
+	loaded  map[string]map[string]storedBallot
+	limiter *changeLimiter
 }
 
 // NewBox returns the ballot box kept in the given store.
 func NewBox(dataStore *store.Store) *Box {
-	return &Box{store: dataStore, loaded: make(map[string]map[string]storedBallot)}
+	return &Box{store: dataStore, loaded: make(map[string]map[string]storedBallot), limiter: newChangeLimiter()}
 }
 
 // ballotsName returns where an issue's ballots are stored. They share one file,
 // since separate files would each show when their ballot arrived.
 func ballotsName(issueID string) string { return "issues/" + issueID + "/ballots.json" }
 
-// Cast stores a ballot, or replaces the earlier version cast with the same key.
+// Cast stores a ballot, or replaces the earlier version cast with the same key. The
+// new version's counter must directly follow the stored one: a client that could
+// skip ahead could choose the highest number there is, after which nobody, not even
+// the voter, could change the ballot.
+//
 // The caller must keep the issue open until Cast returns. The key is the issue's
 // public signing key, and optionCount the number of options.
 //
@@ -101,8 +111,13 @@ func (box *Box) Cast(issueID string, issueKey *rsa.PublicKey, optionCount int, s
 		return err
 	}
 	identifier := submission.identifier()
-	if earlier, exists := ballots[identifier]; exists && submission.Counter <= earlier.Counter {
-		return StaleCounterError{Stored: earlier.Counter}
+	// A ballot that is not stored yet has the counter 0.
+	storedCounter := ballots[identifier].Counter
+	if submission.Counter != storedCounter+1 {
+		return StaleCounterError{Stored: storedCounter}
+	}
+	if !box.limiter.allow(identifier) {
+		return ErrTooManyChanges
 	}
 
 	changed := maps.Clone(ballots)

@@ -129,17 +129,19 @@ func (authenticator *Authenticator) refuseLogin(response http.ResponseWriter, re
 }
 
 // Logout ends the current session and then the person's login at Keycloak, so that
-// the next user of a shared computer cannot log in as them. It must be wrapped in
-// RequireSession and routed for POST only, so that another site cannot log a
-// person out.
+// the next user of a shared computer cannot log in as them. It must be routed for
+// POST only and not be wrapped in RequireSession: a session may have expired while
+// the login at Keycloak is still alive, and that login must be ended all the same.
+//
+// A live session is ended only with its anti-forgery token, so that another site
+// cannot log a person out. Without a session, Keycloak asks the person to confirm.
 func (authenticator *Authenticator) Logout(response http.ResponseWriter, request *http.Request) {
-	cookie, err := request.Cookie(sessionCookieName)
-	if err != nil {
-		http.Redirect(response, request, LoggedOutPath, http.StatusSeeOther)
+	session, found := authenticator.currentSession(request)
+	if found && !session.acceptsToken(submittedToken(request)) {
+		authenticator.refuseOutdatedPage(response)
 		return
 	}
-	idToken := authenticator.sessions.end(cookie.Value)
-	clearSessionCookie(response)
+	idToken := authenticator.endSession(response, request)
 
 	logoutURL, err := authenticator.keycloak.logoutURL(idToken, authenticator.afterLogoutURL)
 	if err != nil {
@@ -149,6 +151,17 @@ func (authenticator *Authenticator) Logout(response http.ResponseWriter, request
 		return
 	}
 	leaveTo(response, logoutURL)
+}
+
+// endSession ends the browser's session, if it has one, here and in the browser. It
+// returns the ID token the session was started with, or "" if none was live.
+func (authenticator *Authenticator) endSession(response http.ResponseWriter, request *http.Request) (idToken string) {
+	clearSessionCookie(response)
+	cookie, err := request.Cookie(sessionCookieName)
+	if err != nil {
+		return ""
+	}
+	return authenticator.sessions.end(cookie.Value)
 }
 
 // leaveTo sends the browser to another site after a form was submitted. A redirect
@@ -172,11 +185,17 @@ func (authenticator *Authenticator) RequireSession(next http.Handler) http.Handl
 			return
 		}
 		if !isReadOnly(request) && !session.acceptsToken(submittedToken(request)) {
-			authenticator.ShowMessage(response, http.StatusForbidden, "Page out of date", "Please go back, reload the page, and try again.")
+			authenticator.refuseOutdatedPage(response)
 			return
 		}
 		next.ServeHTTP(response, request.WithContext(withSession(request.Context(), session)))
 	})
+}
+
+// refuseOutdatedPage answers a request that lacks the session's anti-forgery token,
+// which happens when a page was opened during an earlier session.
+func (authenticator *Authenticator) refuseOutdatedPage(response http.ResponseWriter) {
+	authenticator.ShowMessage(response, http.StatusForbidden, "Page out of date", "Please go back, reload the page, and try again.")
 }
 
 // currentSession returns the live session named by the request's cookie, if any.

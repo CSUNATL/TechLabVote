@@ -7,6 +7,9 @@ const { issue, voter, token } = panel.dataset;
 // hasCredential tells whether this voter has voted, from this browser or another.
 // It becomes true with the first vote cast on this page.
 let hasCredential = panel.dataset.hasCredential === "true";
+// currentOption is the option the ballot names, or null if there is no vote or it is
+// not known. It is kept only while the page is open.
+let currentOption = null;
 const status = document.getElementById("voting-status");
 const voteForm = document.getElementById("vote-form");
 const saveForm = document.getElementById("save-form");
@@ -38,24 +41,23 @@ async function showBallot() {
   saveForm.hidden = !hasBallot;
   restoreForm.hidden = hasBallot;
   keyStatus.textContent = hasBallot ? "Your ballot access key is in this browser." : "There is no ballot access key in this browser.";
-  markCurrentVote(hasBallot ? ballot.option : null);
+  markCurrentVote(hasBallot ? currentOption : null);
   if (mustRestore) {
     return "A vote has already been recorded for you. Restore your ballot access key file to see or change your vote.";
   }
   if (!hasBallot) {
     return `Choose an option and submit your vote. ${howToChange}`;
   }
-  if (ballot.option === null) {
+  if (currentOption === null) {
     return "Your ballot access key is in this browser. Choose an option to cast or change your vote.";
   }
-  const chosen = voteForm.querySelector(`input[value="${ballot.option}"]`);
+  const chosen = voteForm.querySelector(`input[value="${currentOption}"]`);
   chosen.checked = true;
   return `This browser last voted for: ${optionText(chosen)}. ${howToChange}`;
 }
 
 // markCurrentVote highlights the option the ballot names, or none if option is
-// null. The option is what the server answered to the last lookup, or what this
-// browser last sent, whichever is newer.
+// null.
 function markCurrentVote(option) {
   for (const label of voteForm.querySelectorAll("label")) {
     label.classList.remove("current-vote");
@@ -101,13 +103,16 @@ async function perform(place, progress, action) {
   }
 }
 
-// refreshQuietly updates the stored ballot from the server. If that fails, the
-// page still works with what this browser remembers, so the failure is not shown.
-async function refreshQuietly() {
+// loadCurrentVote asks the server for the option the ballot names now. If that
+// fails the voter can still vote, so the failure is returned as a text to show, and
+// "" otherwise.
+async function loadCurrentVote() {
   try {
-    await refreshBallot(issue, voter);
-  } catch {
-    // The highlight may be out of date until the next vote or visit.
+    currentOption = await refreshBallot(issue, voter);
+    return "";
+  } catch (problem) {
+    currentOption = null;
+    return `Your current vote could not be loaded: ${problem.message} Reload the page to try again.`;
   }
 }
 
@@ -126,6 +131,7 @@ voteForm.addEventListener("submit", (event) => {
   const option = Number(new FormData(voteForm).get("option"));
   perform(status, "Submitting your vote…", async () => {
     await castVote(issue, voter, token, option);
+    currentOption = option;
     return "Your vote was accepted. Save your ballot access key file below if you may want to change it from another browser.";
   });
 });
@@ -146,12 +152,7 @@ restoreForm.addEventListener("submit", (event) => {
   perform(keyStatus, "Reading the file…", async () => {
     await importBallot(issue, voter, await file.files[0].text(), passphrase.value);
     restoreForm.reset();
-    try {
-      await refreshBallot(issue, voter);
-    } catch (problem) {
-      return `Your ballot access key was restored, but your current vote could not be loaded: ${problem.message} Reload the page to try again.`;
-    }
-    return "Your ballot access key was restored.";
+    return `Your ballot access key was restored. ${await loadCurrentVote()}`.trim();
   });
 });
 
@@ -160,6 +161,7 @@ forgetButton.addEventListener("click", () => {
   if (confirm(question)) {
     perform(keyStatus, "Removing…", async () => {
       await forgetBallot(issue, voter);
+      currentOption = null;
       voteForm.reset();
       return "Your ballot access key was removed from this browser.";
     });
@@ -167,7 +169,4 @@ forgetButton.addEventListener("click", () => {
 });
 
 panel.hidden = false;
-perform(status, "Loading…", async () => {
-  await refreshQuietly();
-  return "";
-});
+perform(status, "Loading…", loadCurrentVote);

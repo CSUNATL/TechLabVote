@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -68,19 +69,49 @@ func TestClientNetwork(t *testing.T) {
 func TestAnonymousEndpointsAreRateLimited(t *testing.T) {
 	site := newTestSite(t)
 	person := site.newBrowser(t)
-	for request := 1; request <= keyRequestsPerMinute; request++ {
-		if status := person.get("/anon/issues/9/key").status; status != http.StatusNotFound {
-			t.Fatalf("request %d: status %d", request, status)
-		}
-	}
+	// Requests continue until the budget is used up. It refills meanwhile, so a few
+	// more than the budget are allowed.
 	refused := person.get("/anon/issues/9/key")
+	for request := 1; request <= 2*keyRequestsPerMinute && refused.status == http.StatusNotFound; request++ {
+		refused = person.get("/anon/issues/9/key")
+	}
 	if refused.status != http.StatusTooManyRequests || refused.header.Get("Retry-After") != "60" {
 		t.Errorf("status %d, Retry-After %q", refused.status, refused.header.Get("Retry-After"))
 	}
 	expectContains(t, refused, textTooManyRequests)
-	ballot, err := http.NewRequest(http.MethodPost, site.server.URL+"/anon/issues/9/ballot", strings.NewReader("{}"))
-	must(t, err)
-	if status := person.send(ballot).status; status == http.StatusTooManyRequests {
-		t.Error("the ballot endpoint shares the key endpoint's budget")
+	if status := person.sendBallot("{}").status; status != http.StatusConflict {
+		t.Errorf("a ballot sent after the key budget was used up: status %d", status)
 	}
+}
+
+// TestBallotsAreNotLimitedByAddress checks that nobody can use up a shared
+// address's chance to vote.
+func TestBallotsAreNotLimitedByAddress(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	site.createIssue(t, admin)
+	admin.mustPost("/u/issues/1/voters/add", url.Values{"emails": {alice}})
+	admin.mustPost("/u/issues/1/open", nil)
+	person := site.newBrowser(t)
+	for request := 1; request <= 200; request++ {
+		if status := person.sendBallot(`{"option":1,"counter":1}`).status; status != http.StatusForbidden {
+			t.Fatalf("forged ballot %d: status %d", request, status)
+		}
+	}
+}
+
+func TestLargeAnonymousRequestsAreRefused(t *testing.T) {
+	site := newTestSite(t)
+	oversized := `{"ballotKey":"` + strings.Repeat("A", maximumAnonymousRequestBytes) + `"}`
+	if status := site.newBrowser(t).sendBallot(oversized).status; status != http.StatusBadRequest {
+		t.Errorf("status %d", status)
+	}
+}
+
+// sendBallot posts the given text as a ballot for issue 1.
+func (browser *browser) sendBallot(body string) result {
+	browser.t.Helper()
+	request, err := http.NewRequest(http.MethodPost, browser.site.server.URL+"/anon/issues/1/ballot", strings.NewReader(body))
+	must(browser.t, err)
+	return browser.send(request)
 }

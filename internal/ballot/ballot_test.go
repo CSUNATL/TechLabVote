@@ -9,10 +9,12 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"errors"
+	"math"
 	"os"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"vote.techlab.csun.edu/votingapp/internal/blind"
 	"vote.techlab.csun.edu/votingapp/internal/store"
@@ -111,7 +113,7 @@ func TestVotesAreCountedOnce(t *testing.T) {
 	box.store.Close()
 	box = NewBox(openStore(t, directory))
 	expectCounts(t, box, 1, 0, 1)
-	must(t, box.cast(second.vote(t, "1", 2, 7)))
+	must(t, box.cast(second.vote(t, "1", 2, 2)))
 	expectCounts(t, box, 0, 1, 1)
 }
 
@@ -120,12 +122,56 @@ func TestOldBallotCannotBeReplayed(t *testing.T) {
 	owner := newOwner(t, issueKey(), elliptic.P256())
 	old := owner.vote(t, "1", 1, 1)
 	must(t, box.cast(old))
-	must(t, box.cast(owner.vote(t, "1", 2, 5)))
+	must(t, box.cast(owner.vote(t, "1", 2, 2)))
 	var stale StaleCounterError
-	if err := box.cast(old); !errors.As(err, &stale) || stale.Stored != 5 {
+	if err := box.cast(old); !errors.As(err, &stale) || stale.Stored != 2 {
 		t.Errorf("error = %v", err)
 	}
 	expectCounts(t, box, 0, 1, 0)
+}
+
+// TestCounterCannotSkipAhead checks that nobody can make a ballot unchangeable by
+// giving it the highest counter.
+func TestCounterCannotSkipAhead(t *testing.T) {
+	box, _ := newBox(t)
+	owner := newOwner(t, issueKey(), elliptic.P256())
+	expectStale := func(counter, stored uint64) {
+		t.Helper()
+		var stale StaleCounterError
+		if err := box.cast(owner.vote(t, "1", 1, counter)); !errors.As(err, &stale) || stale.Stored != stored {
+			t.Errorf("counter %d: error = %v", counter, err)
+		}
+	}
+	expectStale(math.MaxUint64, 0)
+	expectStale(2, 0)
+	expectCounts(t, box, 0, 0, 0)
+	must(t, box.cast(owner.vote(t, "1", 1, 1)))
+	expectStale(math.MaxUint64, 1)
+	expectStale(3, 1)
+	must(t, box.cast(owner.vote(t, "1", 2, 2)))
+	expectCounts(t, box, 0, 1, 0)
+}
+
+// TestChangesArePerBallotLimited checks that one voter's changes are limited
+// without affecting others, and that refused changes leave the counter alone.
+func TestChangesArePerBallotLimited(t *testing.T) {
+	box, _ := newBox(t)
+	clock := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	box.limiter.now = func() time.Time { return clock }
+	busy, other := newOwner(t, issueKey(), elliptic.P256()), newOwner(t, issueKey(), elliptic.P256())
+
+	for counter := uint64(1); counter <= maximumChangesPerMinute; counter++ {
+		must(t, box.cast(busy.vote(t, "1", 1, counter)))
+	}
+	next := busy.vote(t, "1", 2, maximumChangesPerMinute+1)
+	if err := box.cast(next); !errors.Is(err, ErrTooManyChanges) {
+		t.Errorf("error = %v", err)
+	}
+	must(t, box.cast(other.vote(t, "1", 3, 1)))
+	expectCounts(t, box, 1, 0, 1)
+	clock = clock.Add(time.Minute)
+	must(t, box.cast(next))
+	expectCounts(t, box, 0, 1, 1)
 }
 
 func TestInvalidBallotsAreRefused(t *testing.T) {
@@ -208,9 +254,9 @@ func TestLookupReturnsOnlyTheOwnersCurrentBallot(t *testing.T) {
 		t.Errorf("before voting: found %t, error %v", found, err)
 	}
 	must(t, box.cast(owner.vote(t, "1", 1, 1)))
-	must(t, box.cast(owner.vote(t, "1", 3, 4)))
+	must(t, box.cast(owner.vote(t, "1", 3, 2)))
 	current, found, err := box.Lookup("1", owner.lookup(t, "1", challenge))
-	if !found || err != nil || current != (Found{Option: 3, Counter: 4}) {
+	if !found || err != nil || current != (Found{Option: 3, Counter: 2}) {
 		t.Errorf("found %v %t, error %v", current, found, err)
 	}
 

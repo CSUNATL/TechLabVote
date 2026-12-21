@@ -47,6 +47,7 @@ All roles are subsets of the site user list.
 |---|---|
 | USER-1 [D] | Administrators add site users by supplying a list of email addresses. |
 | USER-2 [D] | A site user cannot be removed while they are on the voter list of any non-archived issue. |
+| USER-3 [D] | A site user cannot be removed while they are a manager of any non-archived issue; they must be demoted there first. Otherwise they would regain that right unnoticed if added again. Decided by the owner on 2026-12-21, after the security review. |
 
 ## 4. Issues
 

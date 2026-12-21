@@ -51,6 +51,7 @@ type testSite struct {
 	keycloak *keycloaktest.Keycloak
 	parts    Parts
 	log      *bytes.Buffer
+	store    *store.Store
 }
 
 func must(t *testing.T, err error) {
@@ -71,11 +72,12 @@ func newTestSite(t *testing.T) *testSite {
 	dataStore, err := store.Open(directoryPath, bytes.Repeat([]byte{1}, 32))
 	must(t, err)
 	t.Cleanup(func() { dataStore.Close() })
+	site.store = dataStore
 	auditLog, err := audit.Open(dataStore)
 	must(t, err)
 	var issues *issue.Registry
-	isActiveVoter := func(emailAddress string) (bool, error) { return issues.IsActiveVoter(emailAddress) }
-	directory, err := roles.OpenDirectory(dataStore, auditLog, root, isActiveVoter)
+	activeMembership := func(emailAddress string) roles.Membership { return issues.ActiveMembership(emailAddress) }
+	directory, err := roles.OpenDirectory(dataStore, auditLog, root, activeMembership)
 	must(t, err)
 	credentials := credential.NewIssuer(dataStore, testSigningKey)
 	ballots := ballot.NewBox(dataStore)
@@ -292,7 +294,8 @@ func TestPublicResults(t *testing.T) {
 func TestResponsesCarrySecurityHeaders(t *testing.T) {
 	site := newTestSite(t)
 	page := site.newBrowser(t).get("/results")
-	for _, name := range []string{"Content-Security-Policy", "Strict-Transport-Security", "Referrer-Policy", "X-Content-Type-Options"} {
+	for _, name := range []string{"Content-Security-Policy", "Strict-Transport-Security", "Referrer-Policy", "X-Content-Type-Options",
+		"Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "Permissions-Policy"} {
 		if page.header.Get(name) == "" {
 			t.Errorf("header %s is missing", name)
 		}

@@ -93,8 +93,8 @@ func (site *testSite) open(t *testing.T) {
 	if site.log, err = audit.Open(site.store); err != nil {
 		t.Fatal(err)
 	}
-	isActiveVoter := func(emailAddress string) (bool, error) { return site.IsActiveVoter(emailAddress) }
-	if site.directory, err = roles.OpenDirectory(site.store, site.log, root, isActiveVoter); err != nil {
+	activeMembership := func(emailAddress string) roles.Membership { return site.ActiveMembership(emailAddress) }
+	if site.directory, err = roles.OpenDirectory(site.store, site.log, root, activeMembership); err != nil {
 		t.Fatal(err)
 	}
 	if site.Registry, err = OpenRegistry(site.store, site.log, site.directory, site.voting); err != nil {
@@ -329,13 +329,40 @@ func TestAddVotersReportsOnlyNewOnes(t *testing.T) {
 	}
 }
 
-func TestRemovedSiteUserLosesManagerRights(t *testing.T) {
+func TestManagerCannotBeRemovedFromSiteUntilDemoted(t *testing.T) {
 	site := newTestSite(t)
 	id := site.issueIn(t, StateDraft)
+	expectError(t, "remove an active manager", site.directory.RemoveUser(root, alice), roles.ErrActiveManager)
+	must(t, site.DemoteManager(root, id, alice))
 	must(t, site.directory.RemoveUser(root, alice))
-	expectError(t, "former manager", site.Open(alice, id), ErrNotPermitted)
-	if err := site.DemoteManager(root, id, alice); err != nil {
-		t.Errorf("a former site user could not be demoted: %v", err)
+	_, err := site.directory.AddUsers(root, []string{alice})
+	must(t, err)
+	expectError(t, "former manager added again", site.Open(alice, id), ErrNotPermitted)
+}
+
+func TestManagerCanBeRemovedFromSiteAfterArchive(t *testing.T) {
+	site := newTestSite(t)
+	site.issueIn(t, StateArchived)
+	must(t, site.directory.RemoveUser(root, alice))
+}
+
+// TestVotingDataOfDeletedIssueIsDiscarded covers an issue that is deleted after its
+// voting data could not be.
+func TestVotingDataOfDeletedIssueIsDiscarded(t *testing.T) {
+	site := newTestSite(t)
+	id := site.issueIn(t, StateDraft)
+	must(t, site.Open(alice, id))
+	must(t, site.Close(alice, id))
+	site.voting.failure = errors.New("test failure")
+	if site.Archive(alice, id) == nil {
+		t.Error("the failed deletion was not reported")
+	}
+	must(t, site.Delete(root, id))
+	site.voting.failure = nil
+	site.store.Close()
+	site.open(t)
+	if site.voting.prepared[id] {
+		t.Error("voting data of a deleted issue remains after a restart")
 	}
 }
 

@@ -54,19 +54,20 @@ type Registry struct {
 
 // OpenRegistry loads all issues, of which there are none on first use.
 //
-// The directory in turn needs this registry's IsActiveVoter. The caller breaks
+// The directory in turn needs this registry's ActiveMembership. The caller breaks
 // the circle by giving the directory a function that refers to a variable, and
 // assigning the registry to that variable before anything else is called.
 //
-// The voting data of archived issues is discarded again, in case the program
-// stopped between archiving an issue and discarding its data.
+// The voting data of every finished issue is discarded again, in case that failed or
+// the program stopped when the issue was archived. Deleted issues are included, as
+// one may have been deleted before its voting data was.
 func OpenRegistry(dataStore *store.Store, auditLog *audit.Log, directory *roles.Directory, votingData VotingData) (*Registry, error) {
 	issues, err := loadIssues(dataStore)
 	if err != nil {
 		return nil, err
 	}
 	for _, issue := range issues {
-		if issue.State != StateArchived {
+		if !issue.State.isFinished() {
 			continue
 		}
 		if err := votingData.Discard(issue.ID); err != nil {
@@ -130,17 +131,21 @@ func (registry *Registry) Find(id string) (Issue, bool) {
 	return registry.issues[position].clone(), true
 }
 
-// IsActiveVoter reports whether a person is a voter on an issue that is not
-// archived. It has the form of a roles.ActiveVoterCheck and never fails.
-func (registry *Registry) IsActiveVoter(emailAddress string) (bool, error) {
+// ActiveMembership returns the roles a person has on issues that are not archived.
+// It has the form of a roles.ActiveMembershipCheck.
+func (registry *Registry) ActiveMembership(emailAddress string) roles.Membership {
 	registry.mutex.RLock()
 	defer registry.mutex.RUnlock()
+	var active roles.Membership
 	for _, issue := range registry.issues {
-		if issue.State != StateArchived && issue.MembershipOf(emailAddress).Voter {
-			return true, nil
+		if issue.State.isFinished() {
+			continue
 		}
+		membership := issue.MembershipOf(emailAddress)
+		active.Manager = active.Manager || membership.Manager
+		active.Voter = active.Voter || membership.Voter
 	}
-	return false, nil
+	return active
 }
 
 // WhileVoting runs action if a person may vote on an issue now. Until action ends,

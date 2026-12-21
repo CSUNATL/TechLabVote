@@ -66,6 +66,8 @@ func TestBrowserCode(t *testing.T) {
 		t.Fatalf("%v: %s", err, output)
 	}
 
+	site.expectRecordsShareNothing(t)
+
 	// No tally may be visible before closing.
 	expectLacks(t, admin.get("/u/issues/1"), "<h2>Results</h2>", "<td>Yes</td>")
 	admin.mustPost("/u/issues/1/close", nil)
@@ -82,8 +84,41 @@ func TestBrowserCode(t *testing.T) {
 	expectContains(t, site.newBrowser(t).get("/results"), expected...)
 
 	expectLacks(t, admin.get("/u/audit"), "ballot", "credential")
-	if strings.Contains(site.log.String(), "@") || strings.Contains(site.log.String(), "ballot") {
-		t.Errorf("the log mentions voting: %s", site.log)
+	for _, unwanted := range []string{"@", "ballot", "127.0.0.1"} {
+		if strings.Contains(site.log.String(), unwanted) {
+			t.Errorf("the log contains %q: %s", unwanted, site.log)
+		}
+	}
+}
+
+// expectRecordsShareNothing checks the central promise of anonymous voting: the
+// record of who obtained a credential and the ballots have no name or value in
+// common by which they could be matched (ANON-14, ARCHITECTURE.md section 6).
+func (site *testSite) expectRecordsShareNothing(t *testing.T) {
+	t.Helper()
+	var issuance, ballots map[string]map[string]any
+	must(t, site.store.ReadJSON("issues/1/issuance.json", &issuance))
+	must(t, site.store.ReadJSON("issues/1/ballots.json", &ballots))
+	if len(issuance) != 2 || len(ballots) != 2 {
+		t.Fatalf("%d credentials and %d ballots are stored", len(issuance), len(ballots))
+	}
+
+	identified := make(map[any]bool)
+	for voter, record := range issuance {
+		identified[voter] = true
+		for name, value := range record {
+			identified[name], identified[value] = true, true
+		}
+	}
+	for identifier, ballot := range ballots {
+		if len(ballot) != 2 || ballot["option"] == nil || ballot["counter"] == nil {
+			t.Errorf("a ballot holds more or less than its option and counter: %v", ballot)
+		}
+		for _, item := range []any{identifier, "option", "counter", ballot["option"], ballot["counter"]} {
+			if identified[item] {
+				t.Errorf("%v is in both the record of credentials and the ballots", item)
+			}
+		}
 	}
 }
 

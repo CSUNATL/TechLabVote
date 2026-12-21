@@ -44,8 +44,9 @@ const (
 type errorResponse struct {
 	Error string `json:"error"`
 	Code  string `json:"code,omitempty"`
-	// Counter accompanies codeStaleCounter.
-	Counter uint64 `json:"counter,omitempty"`
+	// Counter accompanies codeStaleCounter only. It is a pointer because 0, which
+	// means that no ballot is stored, must be sent too.
+	Counter *uint64 `json:"counter,omitempty"`
 }
 
 // Texts of refusals that arise in more than one place.
@@ -129,9 +130,12 @@ func (site *site) castBallot(response http.ResponseWriter, request *http.Request
 		site.sendJSON(response, http.StatusConflict, errorResponse{Error: textNotOpen})
 	case errors.As(err, &stale):
 		site.sendJSON(response, http.StatusConflict,
-			errorResponse{Error: stale.Error(), Code: codeStaleCounter, Counter: stale.Stored})
+			errorResponse{Error: stale.Error(), Code: codeStaleCounter, Counter: &stale.Stored})
 	case errors.Is(err, ballot.ErrInvalid):
 		site.sendJSON(response, http.StatusForbidden, errorResponse{Error: err.Error()})
+	case errors.Is(err, ballot.ErrTooManyChanges):
+		response.Header().Set("Retry-After", "60")
+		site.sendJSON(response, http.StatusTooManyRequests, errorResponse{Error: err.Error()})
 	default:
 		site.logger.Error("ballot could not be stored", "reason", err)
 		site.sendJSON(response, http.StatusInternalServerError, errorResponse{Error: textServerFault})
@@ -217,13 +221,15 @@ func (site *site) sendJSON(response http.ResponseWriter, status int, value any) 
 
 // anonymousOnly refuses any request that says who is calling. The browser should
 // never send such a request here, so one means that the page's code is faulty, and
-// it is better to fail than to connect a voter to a ballot.
+// it is better to fail than to connect a voter to a ballot. It also limits the size
+// of the request, as anyone may send one.
 func anonymousOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(response http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" {
 			http.Error(response, "This address must be called without identification.", http.StatusBadRequest)
 			return
 		}
+		request.Body = http.MaxBytesReader(response, request.Body, maximumAnonymousRequestBytes)
 		next(response, request)
 	}
 }

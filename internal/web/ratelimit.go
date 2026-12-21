@@ -8,15 +8,18 @@ import (
 	"time"
 )
 
-// Request budgets for the anonymous endpoints, per client address. Many voters
-// may share one address behind a campus network's address translation, so the
-// budgets are generous: they stop floods, not voters. Fetching the key happens
-// several times per vote; sending a ballot once or twice.
+// Request budgets for the anonymous endpoints, per client address. A whole meeting
+// may vote at once from one address behind a campus network's address translation,
+// so the budgets allow for hundreds of voters a minute: they stop floods, not
+// voters. A page view fetches the key once and looks up the ballot once.
+//
+// Ballots have no such budget, since one sender could use it up for everyone at the
+// same address. Forged ballots cost little to refuse, and package ballot limits how
+// often each genuine one may change.
 const (
-	keyRequestsPerMinute    = 120
-	ballotRequestsPerMinute = 60
+	keyRequestsPerMinute = 1200
 	// A lookup takes two requests: the challenge and the lookup itself.
-	lookupRequestsPerMinute = 120
+	lookupRequestsPerMinute = 1200
 )
 
 // textTooManyRequests explains a refusal by the rate limit.

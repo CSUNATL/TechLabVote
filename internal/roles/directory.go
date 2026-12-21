@@ -29,6 +29,7 @@ var (
 	ErrAlreadyAdministrator = errors.New("already an administrator")
 	ErrNotAnAdministrator   = errors.New("not an administrator")
 	ErrActiveVoter          = errors.New("is a voter on an issue that is not archived")
+	ErrActiveManager        = errors.New("is a manager of an issue that is not archived; demote them there first")
 )
 
 // User is one entry of the site user list.
@@ -42,10 +43,10 @@ type userList struct {
 	Users []User `json:"users"`
 }
 
-// ActiveVoterCheck reports whether a person is a voter on any issue that is not
+// ActiveMembershipCheck returns the roles a person has on issues that are not
 // archived. It is called while the directory is locked, so it must not call back
 // into the directory.
-type ActiveVoterCheck func(emailAddress string) (bool, error)
+type ActiveMembershipCheck func(emailAddress string) Membership
 
 // Directory is the site user list. Its methods may be called concurrently.
 //
@@ -53,10 +54,10 @@ type ActiveVoterCheck func(emailAddress string) (bool, error)
 // Each change checks that the actor is an administrator at that moment, so a
 // demotion takes effect even for people who are logged in.
 type Directory struct {
-	store         *store.Store
-	auditLog      *audit.Log
-	rootAdmin     string
-	isActiveVoter ActiveVoterCheck
+	store            *store.Store
+	auditLog         *audit.Log
+	rootAdmin        string
+	activeMembership ActiveMembershipCheck
 
 	mutex sync.RWMutex
 	// administrators has a key for every stored user; the value tells whether the
@@ -65,7 +66,7 @@ type Directory struct {
 }
 
 // OpenDirectory loads the site user list, which is empty on first use.
-func OpenDirectory(dataStore *store.Store, auditLog *audit.Log, rootAdminEmail string, isActiveVoter ActiveVoterCheck) (*Directory, error) {
+func OpenDirectory(dataStore *store.Store, auditLog *audit.Log, rootAdminEmail string, activeMembership ActiveMembershipCheck) (*Directory, error) {
 	var stored userList
 	if err := dataStore.ReadJSON(usersName, &stored); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, fmt.Errorf("load site users: %w", err)
@@ -76,11 +77,11 @@ func OpenDirectory(dataStore *store.Store, auditLog *audit.Log, rootAdminEmail s
 		administrators[user.Email] = user.Administrator
 	}
 	return &Directory{
-		store:          dataStore,
-		auditLog:       auditLog,
-		rootAdmin:      rootAdminEmail,
-		isActiveVoter:  isActiveVoter,
-		administrators: administrators,
+		store:            dataStore,
+		auditLog:         auditLog,
+		rootAdmin:        rootAdminEmail,
+		activeMembership: activeMembership,
+		administrators:   administrators,
 	}, nil
 }
 
@@ -99,7 +100,7 @@ type Identifier func(emailAddress string) Person
 // and must not call the directory's own methods, which could wait forever.
 //
 // Code with a lock of its own must take it inside action, never around this call.
-// RemoveUser takes the locks in that order too, through its ActiveVoterCheck.
+// RemoveUser takes the locks in that order too, through its ActiveMembershipCheck.
 func (directory *Directory) WhileUnchanged(action func(identify Identifier) error) error {
 	directory.mutex.RLock()
 	defer directory.mutex.RUnlock()
@@ -171,7 +172,9 @@ func (directory *Directory) AddUsers(actor string, emailAddresses []string) (add
 }
 
 // RemoveUser takes a person off the list, along with any administrator right. It
-// is refused while they are a voter on an issue that is not archived (USER-2).
+// is refused while they are a voter on an issue that is not archived (USER-2), or a
+// manager of one: they would stay on its list and silently regain their rights if
+// they were ever added again (USER-3).
 func (directory *Directory) RemoveUser(actor, emailAddress string) error {
 	directory.mutex.Lock()
 	defer directory.mutex.Unlock()
@@ -181,12 +184,12 @@ func (directory *Directory) RemoveUser(actor, emailAddress string) error {
 	if emailAddress == directory.rootAdmin {
 		return ErrRootAdministrator
 	}
-	activeVoter, err := directory.isActiveVoter(emailAddress)
-	if err != nil {
-		return fmt.Errorf("check voter lists: %w", err)
-	}
-	if activeVoter {
+	active := directory.activeMembership(emailAddress)
+	if active.Voter {
 		return fmt.Errorf("%s %w", emailAddress, ErrActiveVoter)
+	}
+	if active.Manager {
+		return fmt.Errorf("%s %w", emailAddress, ErrActiveManager)
 	}
 
 	event := audit.Event{Actor: actor, Action: audit.ActionRemoveUsers, Targets: []string{emailAddress}}
