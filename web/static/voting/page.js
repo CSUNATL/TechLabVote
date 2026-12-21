@@ -22,6 +22,7 @@ async function showBallot() {
   saveForm.hidden = !hasBallot;
   forgetButton.hidden = !hasBallot;
   restoreForm.hidden = hasBallot;
+  markCurrentVote(hasBallot ? ballot.option : null);
   if (!hasBallot) {
     return `Choose an option and submit your vote. ${howToChange}`;
   }
@@ -30,8 +31,34 @@ async function showBallot() {
   }
   const chosen = voteForm.querySelector(`input[value="${ballot.option}"]`);
   chosen.checked = true;
-  const text = chosen.closest("label").textContent.trim();
-  return `This browser last voted for: ${text}. ${howToChange}`;
+  return `This browser last voted for: ${optionText(chosen)}. ${howToChange}`;
+}
+
+// markCurrentVote highlights the option this browser last voted for, or none if
+// option is null. The server is never asked: it does not reveal ballots, so the
+// mark shows what this browser sent, and is missing after a key file is restored
+// until the next vote.
+function markCurrentVote(option) {
+  for (const label of voteForm.querySelectorAll("label")) {
+    label.classList.remove("current-vote");
+    label.querySelector(".current-vote-note")?.remove();
+  }
+  if (option === null) {
+    return;
+  }
+  const label = voteForm.querySelector(`input[value="${option}"]`).closest("label");
+  label.classList.add("current-vote");
+  const note = document.createElement("span");
+  note.className = "current-vote-note";
+  note.textContent = " (your current vote)";
+  label.append(note);
+}
+
+// optionText returns an option's text as written, without the mark.
+function optionText(input) {
+  const label = input.closest("label").cloneNode(true);
+  label.querySelector(".current-vote-note")?.remove();
+  return label.textContent.trim();
 }
 
 // perform runs an action with the buttons disabled and reports how it went.
