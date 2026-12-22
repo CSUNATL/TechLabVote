@@ -331,11 +331,13 @@ func TestIntegrityPageIsLinkedFromEveryLandingPage(t *testing.T) {
 	admin.mustPost("/u/issues/1/open", nil)
 	expectContains(t, voter.get("/u/"), "Submit vote", memberLink)
 	expectContains(t, admin.get(adminPath), memberLink)
-	expectContains(t, voter.get(memberIntegrityPath), "Why your vote is anonymous", "Log out")
+	backLink := `<a href="/u/">Back to vote</a>`
+	expectContains(t, voter.get(memberIntegrityPath), "Why your vote is anonymous", "Log out", backLink)
+	expectContains(t, voter.get(memberResultsPath), backLink)
 
 	public := site.newBrowser(t)
 	publicLink := `href="/integrity">Site Integrity<`
-	expectContains(t, public.get(publicResultsPath), publicLink)
+	expectContains(t, public.get(publicResultsPath), publicLink, backLink)
 	expectContains(t, public.get(auth.LoggedOutPath), publicLink)
 	expectContains(t, public.get(publicIntegrityPath), "Why your vote is anonymous", "Administrator actions are logged",
 		`href="`+version.Current().SourceURL()+`">Review version `,
