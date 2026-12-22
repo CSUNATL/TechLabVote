@@ -2,9 +2,9 @@ package web
 
 import "net/http"
 
-// integrityTitle is the heading of the page that explains to voters, in plain
-// words, how their vote is protected and where that protection ends. Its text is in
-// web/templates/integrity.html and must stay true to ARCHITECTURE.md section 2.
+// integrityTitle is the heading of the page that explains to voters how
+// their vote is protected. Its text is in web/templates/integrity.html and must
+// claim no more than ARCHITECTURE.md section 2 supports.
 const integrityTitle = "Site Integrity"
 
 // showPublicIntegrity shows the explanation to anyone, so that voters can read it

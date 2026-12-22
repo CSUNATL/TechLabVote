@@ -68,6 +68,16 @@ func (version Version) String() string {
 	return strings.Join(parts, " ")
 }
 
+// FileURL returns the address of one file of exactly this version of the code, or
+// of its latest version if the commit is unknown.
+func (version Version) FileURL(name string) string {
+	revision := version.Commit
+	if revision == "" {
+		revision = "main"
+	}
+	return repositoryURL + "/blob/" + revision + "/" + name
+}
+
 // SourceURL returns the address of exactly this version of the code, or of the
 // repository as a whole if the commit is unknown.
 func (version Version) SourceURL() string {

@@ -189,7 +189,7 @@ Pages, chosen for the fewest clicks for voters (owner's decision, 2026-12-21):
 - `/u/admin`: the current issue with a link to manage it, or the form for a new one; links to site users and the audit log; past issues.
 - `/u/issues/{id}`: managing one issue, for its managers and administrators only.
 - `/u/results`: public results, and private results of issues the visitor votes on or administers, marked as private. `/results` without a login shows public results only.
-- `/integrity`, and `/u/integrity` for people logged in: how votes are protected, in plain words (ANON-18). It must stay true to section 2, limits included; whoever changes one checks the other.
+- `/integrity`, and `/u/integrity` for people logged in: how votes are protected (ANON-18). It links to section 2 instead of listing the limits, and must claim no more than that section supports; whoever changes one checks the other.
 
 ---
 

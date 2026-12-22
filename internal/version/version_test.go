@@ -28,6 +28,15 @@ func TestIdentifierAndAddress(t *testing.T) {
 	}
 }
 
+func TestFileURL(t *testing.T) {
+	if address := (Version{Commit: testCommit}).FileURL("A.md"); address != repositoryURL+"/blob/"+testCommit+"/A.md" {
+		t.Errorf("known commit: %q", address)
+	}
+	if address := (Version{}).FileURL("A.md"); address != repositoryURL+"/blob/main/A.md" {
+		t.Errorf("unknown commit: %q", address)
+	}
+}
+
 func TestVersionIsReadFromBuildSettings(t *testing.T) {
 	version := fromSettings("main", []debug.BuildSetting{
 		{Key: "vcs", Value: "git"}, {Key: "vcs.revision", Value: testCommit}, {Key: "vcs.modified", Value: "true"},

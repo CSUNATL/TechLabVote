@@ -337,8 +337,9 @@ func TestIntegrityPageIsLinkedFromEveryLandingPage(t *testing.T) {
 	publicLink := `href="/integrity">Site Integrity<`
 	expectContains(t, public.get(publicResultsPath), publicLink)
 	expectContains(t, public.get(auth.LoggedOutPath), publicLink)
-	expectContains(t, public.get(publicIntegrityPath), "Why your vote is anonymous", "What the site cannot protect against",
-		`href="`+version.Current().SourceURL()+`">Review version `)
+	expectContains(t, public.get(publicIntegrityPath), "Why your vote is anonymous", "Administrator actions are logged",
+		`href="`+version.Current().SourceURL()+`">Review version `,
+		`href="`+version.Current().FileURL("ARCHITECTURE.md")+`#2-threat-model"`)
 }
 
 func TestResponsesCarrySecurityHeaders(t *testing.T) {

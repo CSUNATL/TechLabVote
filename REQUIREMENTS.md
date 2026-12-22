@@ -92,7 +92,7 @@ All roles are subsets of the site user list.
 | ANON-13 [D] | The voting credential is issued automatically at the moment a voter submits their first vote, not earlier. A voter who has not yet voted holds nothing that can be lost, so losing browser data before voting does not prevent them from voting. |
 | ANON-17 [D] | The browser-side blind-signature arithmetic uses an established library, not code written for this project. |
 | ANON-15 [D] | The downloaded secret file can optionally be protected with a passphrase chosen by the voter. |
-| ANON-18 [D] | A "Site Integrity" page, linked in the header of every page and readable without a login, explains briefly and in plain words why votes are anonymous and secure. It links to the running version of the code on GitHub for public review, and says what the site cannot protect against. Requested by the owner on 2026-12-22. |
+| ANON-18 [D] | A "Site Integrity" page, linked in the header of every page and readable without a login, explains briefly, for technically educated readers, why votes are anonymous and secure, and links to the running version of the code on GitHub for public review. The page does not list the limits but links to the threat model in `ARCHITECTURE.md` section 2. Decided by the owner on 2026-12-22. |
 | ANON-16 [D] | The list of individual ballots is never published. Only per-choice counts leave the server. |
 | ANON-14 | The server writes no record that carries both a voter identity and a ballot identifier, and no timestamp, sequence number, or IP address on any ballot. |
 

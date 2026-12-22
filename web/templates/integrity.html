@@ -1,36 +1,28 @@
 {{define "content"}}
-<p>This site is built so that your vote stays secret and only eligible voters are counted, once each. Here is how, and where its protection ends.</p>
+<p>This site is built so that your vote stays secret and only eligible voters are counted, once each.</p>
 <section>
 <h2>Why your vote is anonymous</h2>
-<p>Think of a paper ballot number sealed in an envelope lined with carbon paper. An official can stamp the outside, and the stamp goes through to the ballot number, but the official never sees it. Your browser and this site do the same with mathematics:</p>
-<ol>
-<li><strong>You log in.</strong> The site checks that you are on the voter list.</li>
-<li><strong>The site stamps your sealed envelope.</strong> Your browser makes up a random ballot number and seals it. The site stamps one envelope for each voter, without seeing the number inside.</li>
-<li><strong>Your browser sends your vote separately.</strong> It opens the envelope and sends your choice with the stamped ballot number, but without your name or login. The stamp proves that the ballot came from an eligible voter, not which one.</li>
-</ol>
-<p>The site remembers that your envelope was stamped, so that nobody gets two. It does not record which ballot is yours, and its pages show nobody, not even administrators, who has voted.</p>
+<ul>
+<li><strong>Your login only checks that you are eligible to vote.</strong> What you vote is not tied to your user in the database.</li>
+<li><strong>Neither the database nor this server's files reveal who cast a ballot.</strong> Even an individual with access to the plain, decrypted database, or to the files and logs on this server, cannot tie ballots back to voters.</li>
+<li><strong>Your ballot is sent without your identity.</strong> When your browser sends your vote, it does not send your username, email address, or login session with it.</li>
+<li><strong>Only you can see or change your vote.</strong> Both require the ballot access key that your browser creates when you vote. The key never leaves your browser unless you download it, which you need to do to see or change your vote from another browser. Keep the file private.</li>
+</ul>
+<p>This rests on RSA blind signatures (<a href="https://www.rfc-editor.org/rfc/rfc9474">RFC 9474</a>). Your browser generates a key pair for your ballot, and the server signs the public key once per eligible voter, in blinded form, without seeing it. The signature later proves that a ballot comes from an eligible voter, but not from which one.</p>
 </section>
 <section>
 <h2>Why your vote is secure</h2>
 <ul>
-<li><strong>One vote each.</strong> A ballot without a valid stamp is refused, and each voter gets only one stamp.</li>
-<li><strong>Only you can change it.</strong> That takes your ballot access key, which your browser creates and never sends to the site. If you save it as a file, keep the file private.</li>
+<li><strong>One vote each.</strong> The server records which voters have received their signature and issues only one to each. A ballot without a valid signature is refused.</li>
 <li><strong>No early results.</strong> The site shows no counts to anyone until voting has closed and the results are revealed. After that, voting cannot be reopened.</li>
-<li><strong>Administrators leave a trail.</strong> Their actions, such as adding a voter, go into a log that cannot be edited through the site. Your voting is never logged.</li>
-<li><strong>Scrambled data.</strong> Your vote is encrypted on its way to the site and again when it is stored.</li>
+<li><strong>Administrator actions are logged.</strong> Their actions, such as adding a voter, go into a log that cannot be edited through the site. Your voting is never logged.</li>
+<li><strong>Encrypted data.</strong> Your vote is encrypted on its way to the site and again when it is stored.</li>
 </ul>
 </section>
 <section>
 <h2>Check it yourself</h2>
 <p>The program behind this site is public, so anyone can review how it works. This is the version running now:</p>
 <p><a href="{{.Version.SourceURL}}">Review version {{.Version}} on GitHub</a></p>
-</section>
-<section>
-<h2>What the site cannot protect against</h2>
-<ul>
-<li><strong>Dishonest operators.</strong> You rely on the people who run this server and the campus login. Someone in charge of the server could run an altered program (whatever version this page names), watch the network traffic, or recover old files, and so might link votes to voters or change the count. Someone in charge of the login could vote in the name of a person who has not voted.</li>
-<li><strong>Results that speak for themselves.</strong> If everyone chooses the same option, everyone's vote is known.</li>
-<li><strong>People who use your computer.</strong> While voting is open, the browser you voted with shows your current choice to anyone logged in as you. On a shared computer, save your ballot access key file, then use the button on the voting page to remove the key, and log out.</li>
-</ul>
+<p>The <a href="{{.Version.FileURL "ARCHITECTURE.md"}}#2-threat-model">threat model</a> documents what the design protects against and where its limits are.</p>
 </section>
 {{end}}
