@@ -11,6 +11,7 @@
 <strong><a href="{{if .Visitor}}/u/{{else}}/results{{end}}">TechLab Vote</a></strong>
 <span class="version">Version: <a href="{{.Version.SourceURL}}">{{.Version}}</a></span>
 <a href="{{.Menu.ResultsAddress}}">Results</a>
+<a href="{{.Menu.IntegrityAddress}}">Site Integrity</a>
 {{if .Menu.Admin}}<a href="/u/admin">Admin</a>{{end}}
 {{with .Menu.ManageAddress}}<a href="{{.}}">Manage</a>{{end}}
 {{with .Visitor}}

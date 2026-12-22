@@ -76,6 +76,7 @@ func New(parts Parts) (http.Handler, error) {
 	routes.HandleFunc("GET "+auth.AfterLogoutPath+"{$}", enterSite)
 	routes.HandleFunc("GET "+auth.LoggedOutPath, site.showLoggedOut)
 	routes.HandleFunc("GET "+publicResultsPath, site.showPublicResults)
+	routes.HandleFunc("GET "+publicIntegrityPath, site.showPublicIntegrity)
 	routes.HandleFunc("/", site.showNotFound)
 	routes.Handle("GET /static/", static)
 	routes.HandleFunc("GET "+auth.LoginPath, parts.Login.BeginLogin)
@@ -98,6 +99,7 @@ func (site *site) memberRoutes() http.Handler {
 
 	routes.Handle("GET "+adminPath, site.forMembers(site.showAdmin))
 	routes.Handle("GET "+memberResultsPath, site.forMembers(site.showMemberResults))
+	routes.Handle("GET "+memberIntegrityPath, site.forMembers(site.showMemberIntegrity))
 	routes.Handle("GET /u/users", site.forMembers(site.showUsers))
 	routes.Handle("POST /u/users/add", site.forMembers(site.addUsers))
 	routes.Handle("POST /u/users/remove", site.changeUser(site.Directory.RemoveUser))

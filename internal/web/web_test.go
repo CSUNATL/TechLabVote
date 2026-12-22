@@ -26,6 +26,7 @@ import (
 	"vote.techlab.csun.edu/votingapp/internal/issue"
 	"vote.techlab.csun.edu/votingapp/internal/roles"
 	"vote.techlab.csun.edu/votingapp/internal/store"
+	"vote.techlab.csun.edu/votingapp/internal/version"
 	"vote.techlab.csun.edu/votingapp/internal/voting"
 )
 
@@ -317,6 +318,29 @@ func TestPublicResults(t *testing.T) {
 	expectShown("archived and public", true)
 }
 
+// TestIntegrityPageIsLinkedFromEveryLandingPage covers each page a person can
+// arrive on. Someone logged in must still appear so on the page itself.
+func TestIntegrityPageIsLinkedFromEveryLandingPage(t *testing.T) {
+	site := newTestSite(t)
+	admin := site.logIn(t, root)
+	site.createIssue(t, admin)
+	voter := site.logIn(t, bob)
+
+	memberLink := `href="/u/integrity">Site Integrity<`
+	expectContains(t, voter.get("/u/"), "no issue open for you", memberLink)
+	admin.mustPost("/u/issues/1/open", nil)
+	expectContains(t, voter.get("/u/"), "Submit vote", memberLink)
+	expectContains(t, admin.get(adminPath), memberLink)
+	expectContains(t, voter.get(memberIntegrityPath), "Why your vote is anonymous", "Log out")
+
+	public := site.newBrowser(t)
+	publicLink := `href="/integrity">Site Integrity<`
+	expectContains(t, public.get(publicResultsPath), publicLink)
+	expectContains(t, public.get(auth.LoggedOutPath), publicLink)
+	expectContains(t, public.get(publicIntegrityPath), "Why your vote is anonymous", "What the site cannot protect against",
+		`href="`+version.Current().SourceURL()+`">Review version `)
+}
+
 func TestResponsesCarrySecurityHeaders(t *testing.T) {
 	site := newTestSite(t)
 	page := site.newBrowser(t).get("/results")
@@ -333,7 +357,7 @@ func TestResponsesCarrySecurityHeaders(t *testing.T) {
 
 func TestPagesRequireLogin(t *testing.T) {
 	site := newTestSite(t)
-	for _, path := range []string{"/u/", "/u/admin", "/u/results", "/u/users", "/u/audit", "/u/issues/1", "/u/issues/1/audit", "/u/nonexistent"} {
+	for _, path := range []string{"/u/", "/u/admin", "/u/results", "/u/integrity", "/u/users", "/u/audit", "/u/issues/1", "/u/issues/1/audit", "/u/nonexistent"} {
 		if page := site.newBrowser(t).get(path); page.location != auth.LoginPath {
 			t.Errorf("%s: status %d, location %q", path, page.status, page.location)
 		}
@@ -594,6 +618,7 @@ func TestEveryPageShowsVersion(t *testing.T) {
 	pages := map[string]result{
 		"logged out":      site.newBrowser(t).get(auth.LoggedOutPath),
 		"results":         site.newBrowser(t).get("/results"),
+		"integrity":       site.newBrowser(t).get(publicIntegrityPath),
 		"not found":       site.newBrowser(t).get("/nonexistent"),
 		"refused login":   site.newBrowser(t).get(auth.CallbackPath),
 		"admin":           admin.get(adminPath),

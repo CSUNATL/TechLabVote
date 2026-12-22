@@ -14,7 +14,7 @@ The server is split into two surfaces that must never share state about a reques
 |---|---|---|---|
 | Authenticated | `/u/` and `/auth/` | Yes (session cookie) | Login, administration, credential issuance, results |
 | Anonymous | `/anon/` | No | Ballot submission, ballot change |
-| Public | `/results` | No | Revealed results of issues tagged `public`, visible without login |
+| Public | `/results`, `/integrity` | No | Revealed results of issues tagged `public`, and the explanation of how votes are protected, visible without login |
 
 The session cookie is scoped with `Path=/u`, so the browser does not send it to `/anon/`. The anonymous handlers also reject any request that carries a cookie or an `Authorization` header, so a client bug fails loudly instead of silently linking a voter.
 
@@ -184,11 +184,12 @@ Public results are served without a session. The handler returns only the issue 
 Pages, chosen for the fewest clicks for voters (owner's decision, 2026-12-21):
 
 - `/u/`, where every login ends: the voting page if the current issue is open and the visitor is on its voter list, administrators included. It shows only the question and the voting form, never administration. If the voter has obtained their credential but this browser lacks the ballot access key, the options are hidden and the page says "You started voting in another browser. Restore your ballot access key file to see or change your vote. If voting was interrupted, submit again from that browser." The server knows only that the credential was issued, never whether a ballot followed; the page asks it about the logged-in voter alone. Otherwise administrators are sent to `/u/admin`, and everyone else sees that nothing is open for them, with a link to results.
-- The menu shows the version, Results, Logout, and the visitor's address (so that people sharing a computer see whose ballot the browser uses); Admin for administrators; Manage for managers of the current issue.
+- The menu shows the version, Results, Site Integrity, Logout, and the visitor's address (so that people sharing a computer see whose ballot the browser uses); Admin for administrators; Manage for managers of the current issue.
 - `/u/issues/{id}/reference`: the issue's reference material (ISS-18), rendered from Markdown by goldmark, which leaves out raw HTML and dangerous link schemes; for its voters once open, and for those who administer it.
 - `/u/admin`: the current issue with a link to manage it, or the form for a new one; links to site users and the audit log; past issues.
 - `/u/issues/{id}`: managing one issue, for its managers and administrators only.
 - `/u/results`: public results, and private results of issues the visitor votes on or administers, marked as private. `/results` without a login shows public results only.
+- `/integrity`, and `/u/integrity` for people logged in: how votes are protected, in plain words (ANON-18). It must stay true to section 2, limits included; whoever changes one checks the other.
 
 ---
 

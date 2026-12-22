@@ -23,6 +23,7 @@ const (
 	pageUsers       = "users"
 	pageIssue       = "issue"
 	pageAudit       = "audit"
+	pageIntegrity   = "integrity"
 )
 
 // visitor is the logged-in person as pages and handlers see them.
@@ -54,7 +55,7 @@ type pageSet map[string]*template.Template
 // template stops the program at startup.
 func loadPages(files fs.FS) (pageSet, error) {
 	pages := make(pageSet)
-	for _, name := range []string{pageLoggedOut, pageResults, pageMessage, pageVote, pageNothingOpen, pageAdmin, pageReference, pageUsers, pageIssue, pageAudit} {
+	for _, name := range []string{pageLoggedOut, pageResults, pageMessage, pageVote, pageNothingOpen, pageAdmin, pageReference, pageUsers, pageIssue, pageAudit, pageIntegrity} {
 		page, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("load page %s: %w", name, err)
@@ -68,6 +69,8 @@ func loadPages(files fs.FS) (pageSet, error) {
 type menu struct {
 	// ResultsAddress leads to the results the visitor may see.
 	ResultsAddress string
+	// IntegrityAddress leads to the explanation of how votes are protected.
+	IntegrityAddress string
 	// Admin tells whether to link to the administration page.
 	Admin bool
 	// ManageAddress leads to the current issue's page for its managers, and is
@@ -78,9 +81,9 @@ type menu struct {
 // menuFor returns the header links for a visitor, or for the public if nil.
 func (site *site) menuFor(visitor *visitor) menu {
 	if visitor == nil {
-		return menu{ResultsAddress: publicResultsPath}
+		return menu{ResultsAddress: publicResultsPath, IntegrityAddress: publicIntegrityPath}
 	}
-	links := menu{ResultsAddress: memberResultsPath, Admin: visitor.MayAdministerSite()}
+	links := menu{ResultsAddress: memberResultsPath, IntegrityAddress: memberIntegrityPath, Admin: visitor.MayAdministerSite()}
 	if current, exists := site.currentIssue(); exists && visitor.Manages(current.MembershipOf(visitor.Email)) {
 		links.ManageAddress = issueAddress(current.ID)
 	}

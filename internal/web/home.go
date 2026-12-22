@@ -9,9 +9,11 @@ import (
 
 // Addresses of the pages reached from the menu.
 const (
-	adminPath         = "/u/admin"
-	memberResultsPath = "/u/results"
-	publicResultsPath = "/results"
+	adminPath           = "/u/admin"
+	memberResultsPath   = "/u/results"
+	publicResultsPath   = "/results"
+	memberIntegrityPath = "/u/integrity"
+	publicIntegrityPath = "/integrity"
 )
 
 // currentIssue returns the issue that is not finished, if there is one. There is
